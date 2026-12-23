@@ -89,14 +89,13 @@ text = nifloader.read_text(encoding='utf-8').replace('\r\n', '\n')
 if GHOSTFENCE_MARKER not in text:
     text = replace_once(
         text,
-        '''            if (specStrength != 1.f)
-                node->getOrCreateStateSet()->addUniform(new osg::Uniform("specStrength", specStrength));
-
-            if (!mPushedSorter)''',
-        '''            if (specStrength != 1.f)
-                node->getOrCreateStateSet()->addUniform(new osg::Uniform("specStrength", specStrength));
-
-#ifdef ANDROID
+        '''            if (!mPushedSorter)
+            {
+                if (!hasSortAlpha && mHasStencilProperty)
+                    setBinTraversal(node->getOrCreateStateSet());
+                return;
+            }''',
+        '''#ifdef ANDROID
             // OPENMW_ANDROID_051_GHOSTFENCE_STABLE_ORDER
             // Keep the known vanilla Ghostfence translucent mesh family in a
             // deterministic traversal order. Normalize case explicitly because
@@ -112,7 +111,12 @@ if GHOSTFENCE_MARKER not in text:
             }
 #endif
 
-            if (!mPushedSorter)''',
+            if (!mPushedSorter)
+            {
+                if (!hasSortAlpha && mHasStencilProperty)
+                    setBinTraversal(node->getOrCreateStateSet());
+                return;
+            }''',
         'nifloader.cpp/Ghostfence stable alpha ordering',
     )
     nifloader.write_text(text, encoding='utf-8', newline='\n')

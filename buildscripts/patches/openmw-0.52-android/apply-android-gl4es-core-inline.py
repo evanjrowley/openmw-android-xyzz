@@ -12,33 +12,104 @@ MARKER = 'OPENMW_ANDROID_051_GL4ES_CORE_INLINE'
 
 for path in (vertex, fragment):
     if not path.is_file():
-        raise SystemExit(f'missing expected OpenMW 0.51 core shader header: {path}')
+        raise SystemExit(f'missing expected OpenMW 0.52 core shader header: {path}')
+
+# 0.52 added a clustered-lighting path (@lightingMethodClustered) and moved
+# lighting into @link'd helper objects. The GL4ES/GLES2 path is always the
+# legacy method, so inline the non-multiview core helpers AND the legacy
+# lighting implementations, and drop every @link directive (helper-only shader
+# objects have no main() and are rejected by the tested Adreno GLES compiler).
 
 vertex_pristine = '''@link "lib/core/vertex.glsl" if !@useOVR_multiview
 @link "lib/core/vertex_multiview.glsl" if @useOVR_multiview
+@link "lib/core/lighting_vertex.glsl" if @lightingMethodClustered
+@link "lib/core/lighting_vertex_legacy.glsl" if !@lightingMethodClustered
+
+#include "lib/material/struct.glsl"
 
 vec4 modelToClip(vec4 pos);
 vec4 modelToView(vec4 pos);
 vec4 viewToClip(vec4 pos);
+vec2 clipToScreen(vec4 pos);
+void directionalLighting(vec3 viewDir, vec3 viewNormal, float shininess, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight);
+void pointLighting(vec2 screenCoord, vec3 viewDir, vec3 viewPos, vec3 viewNormal, float shininess, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight);
+Material getMaterial();
 '''
 vertex_android = '''// OPENMW_ANDROID_051_GL4ES_CORE_INLINE
 // GL4ES/GLES2 compatibility: keep helper implementations in the consuming
 // shader instead of linking a helper-only shader object without main().
-uniform mat4 projectionMatrix;
 
-vec4 modelToView(vec4 pos)
-{
-    return gl_ModelViewMatrix * pos;
-}
+#include "lib/material/struct.glsl"
+
+uniform vec2 screenRes;
+uniform mat4 projectionMatrix;
+uniform Material material;
 
 vec4 modelToClip(vec4 pos)
 {
     return projectionMatrix * modelToView(pos);
 }
 
+vec4 modelToView(vec4 pos)
+{
+    return gl_ModelViewMatrix * pos;
+}
+
 vec4 viewToClip(vec4 pos)
 {
     return projectionMatrix * pos;
+}
+
+vec2 clipToScreen(vec4 pos)
+{
+    return ((pos.xy / pos.w) * 0.5 + 0.5) * screenRes;
+}
+
+Material getMaterial()
+{
+    return material;
+}
+
+// Legacy lighting (inlined from lighting_vertex_legacy.glsl).
+#include "lib/light/bindings-legacy.glsl"
+#include "lib/light/util.glsl"
+
+uniform float near;
+uniform vec3 gridSize;
+
+void directionalLighting(vec3 viewDir, vec3 viewNormal, float shininess, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight)
+{
+    diffuseLight = vec3(0.0);
+    ambientLight = vec3(0.0);
+    specularLight = vec3(0.0);
+
+    calcDirectionalLighting(sun, viewDir, viewNormal, shininess, diffuseLight, ambientLight, specularLight);
+}
+
+void pointLighting(vec2 screenCoord, vec3 viewDir, vec3 viewPos, vec3 viewNormal, float shininess, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight)
+{
+    diffuseLight = vec3(0.0);
+    ambientLight = vec3(0.0);
+    specularLight = vec3(0.0);
+
+#if @simpleLighting || (@particle && !@particlePointLighting)
+    return;
+#endif
+
+    for (int i = 0; i < PointLightCount; ++i) {
+        PointLight light = PointLight(
+            vec4(lcalcPosition(i), 1.0),
+            vec4(lcalcDiffuse(i), 0.0),
+            vec4(lcalcAmbient(i), 0.0),
+            lcalcSpecular(i),
+            lcalcConstantAttenuation(i),
+            lcalcLinearAttenuation(i),
+            lcalcQuadraticAttenuation(i),
+            lcalcRadius(i)
+        );
+
+        calcPointLighting(light, viewDir, viewPos, viewNormal, shininess, diffuseLight, ambientLight, specularLight);
+    }
 }
 '''
 
@@ -47,14 +118,12 @@ fragment_pristine = '''#ifndef OPENMW_FRAGMENT_H_GLSL
 
 @link "lib/core/fragment.glsl" if !@useOVR_multiview
 @link "lib/core/fragment_multiview.glsl" if @useOVR_multiview
+@link "lib/core/lighting_fragment.glsl" if @lightingMethodClustered
+@link "lib/core/lighting_fragment_legacy.glsl" if !@lightingMethodClustered
+
+#include "lib/material/struct.glsl"
 
 vec4 sampleReflectionMap(vec2 uv);
-
-#if @waterRefraction
-vec4 sampleRefractionMap(vec2 uv);
-float sampleRefractionDepthMap(vec2 uv);
-#endif
-
 vec4 samplerLastShader(vec2 uv);
 
 #if @skyBlending
@@ -62,6 +131,13 @@ vec3 sampleSkyColor(vec2 uv);
 #endif
 
 vec4 sampleOpaqueDepthTex(vec2 uv);
+vec4 sampleOpaqueColorTex(vec2 uv);
+
+void doLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, float shininess, float shadowing, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight);
+
+vec3 doSpecularLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal);
+
+Material getMaterial();
 
 #endif  // OPENMW_FRAGMENT_H_GLSL
 '''
@@ -70,29 +146,17 @@ fragment_android = '''#ifndef OPENMW_FRAGMENT_H_GLSL
 
 // OPENMW_ANDROID_051_GL4ES_CORE_INLINE
 // GL4ES/GLES2 compatibility: inline the helper implementations. The stock
-// OpenMW 0.51 helper-link path creates helper-only shader objects which the tested
-// Adreno GLES compiler rejects because they contain no main().
+// OpenMW 0.52 helper-link path creates helper-only shader objects which the
+// tested Adreno GLES compiler rejects because they contain no main().
+
+#include "lib/material/struct.glsl"
+
 uniform sampler2D reflectionMap;
 
 vec4 sampleReflectionMap(vec2 uv)
 {
     return texture2D(reflectionMap, uv);
 }
-
-#if @waterRefraction
-uniform sampler2D refractionMap;
-uniform highp sampler2D refractionDepthMap;
-
-vec4 sampleRefractionMap(vec2 uv)
-{
-    return texture2D(refractionMap, uv);
-}
-
-float sampleRefractionDepthMap(vec2 uv)
-{
-    return texture2D(refractionDepthMap, uv).x;
-}
-#endif
 
 uniform sampler2D lastShader;
 
@@ -110,15 +174,68 @@ vec3 sampleSkyColor(vec2 uv)
 }
 #endif
 
-uniform highp sampler2D opaqueDepthTex;
+uniform sampler2D opaqueDepthTex;
+uniform sampler2D opaqueColorTex;
 
 vec4 sampleOpaqueDepthTex(vec2 uv)
 {
     return texture2D(opaqueDepthTex, uv);
 }
 
+vec4 sampleOpaqueColorTex(vec2 uv)
+{
+    return texture2D(opaqueColorTex, uv);
+}
+
+uniform Material material;
+
+Material getMaterial()
+{
+    return material;
+}
+
+// Legacy lighting (inlined from lighting_fragment_legacy.glsl).
+#include "lib/light/bindings-legacy.glsl"
+#include "lib/light/util.glsl"
+
+uniform float near;
+uniform vec2 screenRes;
+uniform vec3 gridSize;
+
+void doLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, float shininess, float shadowing, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight) {
+    vec3 viewDir = normalize(viewPos);
+    shininess = max(shininess, 1e-4);
+
+    diffuseLight = vec3(0.0);
+    ambientLight = vec3(0.0);
+    specularLight = vec3(0.0);
+
+    calcDirectionalLighting(sun, viewDir, viewNormal, shininess, diffuseLight, ambientLight, specularLight);
+
+    diffuseLight *= shadowing;
+    specularLight *= shadowing;
+
+    for (int i = 0; i < PointLightCount; ++i) {
+        PointLight light = PointLight(
+            vec4(lcalcPosition(i), 1.0),
+            vec4(lcalcDiffuse(i), 0.0),
+            vec4(lcalcAmbient(i), 0.0),
+            lcalcSpecular(i),
+            lcalcConstantAttenuation(i),
+            lcalcLinearAttenuation(i),
+            lcalcQuadraticAttenuation(i),
+            lcalcRadius(i)
+        );
+
+        calcPointLighting(light, viewDir, viewPos, viewNormal, shininess, diffuseLight, ambientLight, specularLight);
+    }
+}
+
+vec3 doSpecularLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal) { return vec3(0.0); }
+
 #endif  // OPENMW_FRAGMENT_H_GLSL
 '''
+
 
 def apply_exact(path: Path, pristine: str, android: str) -> None:
     text = path.read_text(encoding='utf-8').replace('\r\n', '\n')
@@ -128,9 +245,10 @@ def apply_exact(path: Path, pristine: str, android: str) -> None:
         print(f'{path.relative_to(root)}: GL4ES core inlining already applied')
         return
     if text != pristine:
-        raise SystemExit(f'{path}: source does not match exact OpenMW 0.51 Final core header')
+        raise SystemExit(f'{path}: source does not match exact OpenMW 0.52 core header')
     path.write_text(android, encoding='utf-8', newline='\n')
     print(f'{path.relative_to(root)}: applied GL4ES core helper inlining')
+
 
 apply_exact(vertex, vertex_pristine, vertex_android)
 apply_exact(fragment, fragment_pristine, fragment_android)
@@ -140,4 +258,4 @@ for path in (vertex, fragment):
     if MARKER not in body or '@link "lib/core/' in body:
         raise SystemExit(f'{path}: GL4ES core-inline verification failed')
 
-print('OpenMW 0.51 Android GL4ES core shader inlining: READY')
+print('OpenMW 0.52 Android GL4ES core shader inlining: READY')

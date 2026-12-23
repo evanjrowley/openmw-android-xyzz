@@ -62,8 +62,8 @@ if RUNTIME_MARKER not in text:
 
     text = replace_once(
         text,
-        '''    mEnvironment.setWindowManager(*mWindowManager);\n\n    mInputManager = std::make_unique<MWInput::InputManager>''',
-        '''    mEnvironment.setWindowManager(*mWindowManager);\n#ifdef ANDROID\n    g_androidWindowManagerReady = true;\n#endif\n\n    mInputManager = std::make_unique<MWInput::InputManager>''',
+        '''    mEnvironment.setWindowManager(*mWindowManager);''',
+        '''    mEnvironment.setWindowManager(*mWindowManager);\n#ifdef ANDROID\n    g_androidWindowManagerReady = true;\n#endif''',
         'engine/window manager ready',
     )
 
@@ -240,10 +240,12 @@ if wetworld_water_marker not in text:
     )
     text = replace_once(
         text,
-        '''        osg::ref_ptr<osg::StateSet> stateset = SceneUtil::createSimpleWaterStateSet(alpha, MWRender::RenderBin_Water);
+        '''        osg::ref_ptr<osg::StateSet> stateset
+            = SceneUtil::createSimpleWaterStateSet(alpha, MWRender::RenderBin_DepthSorted);
 
         node->setStateSet(stateset);''',
-        '''        osg::ref_ptr<osg::StateSet> stateset = SceneUtil::createSimpleWaterStateSet(alpha, MWRender::RenderBin_Water);
+        '''        osg::ref_ptr<osg::StateSet> stateset
+            = SceneUtil::createSimpleWaterStateSet(alpha, MWRender::RenderBin_DepthSorted);
 
 #ifdef ANDROID
         // OPENMW_ANDROID_051_WETWORLD_WATER_MASK
@@ -259,22 +261,20 @@ if wetworld_water_marker not in text:
     )
     text = replace_once(
         text,
-        '''            else
-            {
-                stateset->setMode(GL_BLEND, osg::StateAttribute::ON);
-                stateset->setRenderBinDetails(MWRender::RenderBin_Water, "RenderBin");''',
-        '''            else
-            {
-                stateset->setMode(GL_BLEND, osg::StateAttribute::ON);
+        '''            stateset->setMode(GL_BLEND, osg::StateAttribute::ON);
+            stateset->addUniform(new osg::Uniform("waterSurface", true));
+            stateset->setRenderBinDetails(MWRender::RenderBin_DepthSorted, "DepthSortedBin");''',
+        '''            stateset->setMode(GL_BLEND, osg::StateAttribute::ON);
 #ifdef ANDROID
-                // OPENMW_ANDROID_051_WETWORLD_WATER_MASK
-                // Preserve source-alpha RGB while reserving scene alpha 0.
-                stateset->setAttributeAndModes(
-                    new osg::BlendFunc(osg::BlendFunc::SRC_ALPHA, osg::BlendFunc::ONE_MINUS_SRC_ALPHA,
-                        osg::BlendFunc::ZERO, osg::BlendFunc::ZERO),
-                    osg::StateAttribute::ON);
+            // OPENMW_ANDROID_051_WETWORLD_WATER_MASK
+            // Preserve source-alpha RGB while reserving scene alpha 0.
+            stateset->setAttributeAndModes(
+                new osg::BlendFunc(osg::BlendFunc::SRC_ALPHA, osg::BlendFunc::ONE_MINUS_SRC_ALPHA,
+                    osg::BlendFunc::ZERO, osg::BlendFunc::ZERO),
+                osg::StateAttribute::ON);
 #endif
-                stateset->setRenderBinDetails(MWRender::RenderBin_Water, "RenderBin");''',
+            stateset->addUniform(new osg::Uniform("waterSurface", true));
+            stateset->setRenderBinDetails(MWRender::RenderBin_DepthSorted, "DepthSortedBin");''',
         'water.cpp/shader-water alpha marker',
     )
     text = replace_once(
@@ -406,106 +406,6 @@ if fog_diag_marker in text:
 else:
     print('Patch-6 NiFogProperty diagnostic is not present (expected for clean 0.51 source).')
 
-# ---------------------------------------------------------------------------
-# Patch 7: explicit Android/GL4ES object-fog uniforms.
-#
-# OpenMW 0.51 removed the exclusive FFP path, so ordinary NIFs now use the
-# objects shader. On the GL4ES compatibility path, terrain fog is correct while
-# objects can retain stale/incorrect gl_Fog built-ins. StateUpdater already owns
-# the authoritative fog color/start/end values. Mirror those values into normal
-# GLSL uniforms on Android and let ONLY objects.frag opt into them. Terrain stays
-# on upstream gl_Fog as an A/B control.
-# ---------------------------------------------------------------------------
-fog_uniform_marker = 'OPENMW_ANDROID_051_GL4ES_EXPLICIT_OBJECT_FOG_UNIFORMS'
-text = stateupdater.read_text(encoding='utf-8')
-if fog_uniform_marker not in text:
-    text = replace_once(
-        text,
-        '''        stateset->setAttributeAndModes(fog, osg::StateAttribute::ON);
-        if (mWireframe)''',
-        '''        stateset->setAttributeAndModes(fog, osg::StateAttribute::ON);
-#ifdef ANDROID
-        // OPENMW_ANDROID_051_GL4ES_EXPLICIT_OBJECT_FOG_UNIFORMS
-        // GL4ES does not reliably propagate compatibility gl_Fog built-ins to
-        // every OpenMW 0.51 objects-program variant. Expose the same authoritative
-        // StateUpdater values as ordinary uniforms; only objects.frag consumes them.
-        stateset->addUniform(new osg::Uniform("omwFogColor", osg::Vec4f{}));
-        stateset->addUniform(new osg::Uniform("omwFogStart", 0.f));
-        stateset->addUniform(new osg::Uniform("omwFogEnd", 0.f));
-#endif
-        if (mWireframe)''',
-        'stateupdater/explicit Android object-fog uniform defaults',
-    )
-    text = replace_once(
-        text,
-        '''        fog->setColor(mFogColor);
-        fog->setStart(mFogStart);
-        fog->setEnd(mFogEnd);
-    }''',
-        '''        fog->setColor(mFogColor);
-        fog->setStart(mFogStart);
-        fog->setEnd(mFogEnd);
-#ifdef ANDROID
-        stateset->getUniform("omwFogColor")->set(mFogColor);
-        stateset->getUniform("omwFogStart")->set(mFogStart);
-        stateset->getUniform("omwFogEnd")->set(mFogEnd);
-#endif
-    }''',
-        'stateupdater/explicit Android object-fog uniform updates',
-    )
-    stateupdater.write_text(text, encoding='utf-8', newline='\n')
-    print('Applied Android/GL4ES explicit object-fog uniforms to StateUpdater.')
-else:
-    print('Android/GL4ES explicit object-fog uniforms are already applied.')
-
-object_fog_marker = 'OPENMW_ANDROID_051_GL4ES_EXPLICIT_OBJECT_FOG'
-text = fog_glsl.read_text(encoding='utf-8')
-if object_fog_marker not in text:
-    # Rewrite only the upstream fog-function body first, then prepend fallback
-    # macros. This deliberately leaves the fallback gl_Fog references intact.
-    text = text.replace('gl_Fog.start/2.0', 'OPENMW_FOG_START/2.0')
-    text = text.replace('gl_Fog.end - OPENMW_FOG_START/2.0', 'OPENMW_FOG_END - OPENMW_FOG_START/2.0')
-    text = text.replace('gl_Fog.start', 'OPENMW_FOG_START')
-    text = text.replace('gl_Fog.scale', 'OPENMW_FOG_SCALE')
-    text = text.replace('gl_Fog.color', 'OPENMW_FOG_COLOR')
-    text = '''// OPENMW_ANDROID_051_GL4ES_EXPLICIT_OBJECT_FOG
-#ifdef OPENMW_ANDROID_051_GL4ES_EXPLICIT_OBJECT_FOG
-uniform vec4 omwFogColor;
-uniform float omwFogStart;
-uniform float omwFogEnd;
-#define OPENMW_FOG_START omwFogStart
-#define OPENMW_FOG_END omwFogEnd
-#define OPENMW_FOG_SCALE (1.0 / max(omwFogEnd - omwFogStart, 0.0001))
-#define OPENMW_FOG_COLOR omwFogColor
-#else
-#define OPENMW_FOG_START gl_Fog.start
-#define OPENMW_FOG_END gl_Fog.end
-#define OPENMW_FOG_SCALE gl_Fog.scale
-#define OPENMW_FOG_COLOR gl_Fog.color
-#endif
-
-''' + text
-    fog_glsl.write_text(text, encoding='utf-8', newline='\n')
-    print('Added explicit-fog compatibility path to fog.glsl; upstream path remains fallback.')
-else:
-    print('Explicit-fog compatibility path is already present in fog.glsl.')
-
-text = objects_frag.read_text(encoding='utf-8')
-objects_fog_define = '#define OPENMW_ANDROID_051_GL4ES_EXPLICIT_OBJECT_FOG\n#include "fog.glsl"'
-if objects_fog_define not in text:
-    text = replace_once(
-        text,
-        '#include "fog.glsl"',
-        '''// Android/GL4ES Patch 7: use authoritative OpenMW fog uniforms instead of
-// compatibility gl_Fog built-ins for ordinary NIF/object shaders only.
-#define OPENMW_ANDROID_051_GL4ES_EXPLICIT_OBJECT_FOG
-#include "fog.glsl"''',
-        'objects.frag/enable explicit Android object fog',
-    )
-    objects_frag.write_text(text, encoding='utf-8', newline='\n')
-    print('Enabled explicit Android/GL4ES fog path for objects.frag only.')
-else:
-    print('objects.frag already enables explicit Android/GL4ES fog.')
 
 # ---------------------------------------------------------------------------
 # Minimal GL4ES syntax compatibility only. Do NOT port the large 0.50 GL4ES
@@ -1275,8 +1175,8 @@ else:
 text = renderingmanager_hpp.read_text(encoding='utf-8')
 if cpu_sun_occ_marker not in text:
     text = replace_once(text,
-        '''        void updateTextureFiltering();\n        void updateAmbient();\n        void setFogColor(const osg::Vec4f& color);\n''',
-        '''        void updateTextureFiltering();\n        void updateAmbient();\n        void setFogColor(const osg::Vec4f& color);\n#ifdef ANDROID\n        // OPENMW_ANDROID_051_CPU_SUN_OCCLUSION\n        void updateAndroidSunOcclusion(float dt);\n#endif\n''',
+        '''        void updateTextureFiltering();\n        void updateAmbient();\n''',
+        '''        void updateTextureFiltering();\n        void updateAmbient();\n#ifdef ANDROID\n        // OPENMW_ANDROID_051_CPU_SUN_OCCLUSION\n        void updateAndroidSunOcclusion(float dt);\n#endif\n''',
         'renderingmanager.hpp/helper declaration')
     text = replace_once(text,
         '''        bool mUpdateProjectionMatrix = false;\n        bool mNight = false;\n        osg::Vec2f mProjectionOffset;\n''',
@@ -1302,8 +1202,8 @@ if cpu_sun_occ_marker not in text:
         '''    SkyManager* RenderingManager::getSkyManager()\n    {\n        return mSky.get();\n    }\n\n#ifdef ANDROID\n    void RenderingManager::updateAndroidSunOcclusion(float dt)\n    {\n        // OPENMW_ANDROID_051_CPU_SUN_OCCLUSION\n        // Rate-limit the expensive scene-graph intersection to 20 Hz, then\n        // smooth the scalar each rendered frame. castRay() already excludes\n        // Sky/Effects/Water/Groundcover while retaining world blockers.\n        const float safeDt = std::max(0.f, dt);\n        mAndroidSunOcclusionRayTimer -= safeDt;\n\n        const auto& postProcessingChain = Settings::postProcessing().mChain.get();\n        const bool useAndroidSunOcclusion = Settings::postProcessing().mEnabled\n            && std::find(postProcessingChain.begin(), postProcessingChain.end(), "lensflare_android_051_rayocc")\n                != postProcessingChain.end();\n\n        if (useAndroidSunOcclusion && mAndroidSunOcclusionRayTimer <= 0.f\n            && mAndroidSunDiscDirection.length2() > 0.5f)\n        {\n            mAndroidSunOcclusionRayTimer = 0.05f;\n\n            const osg::Vec3d& cameraPos = mCamera->getPosition();\n            osg::Vec3f origin(static_cast<float>(cameraPos.x()), static_cast<float>(cameraPos.y()),\n                static_cast<float>(cameraPos.z()));\n            origin += mAndroidSunDiscDirection * 4.f;\n\n            const float rayDistance = std::max(mViewDistance, 1000.f);\n            const osg::Vec3f dest = origin + mAndroidSunDiscDirection * rayDistance;\n            const RayResult hit = castRay(origin, dest, true, false);\n\n            mAndroidSunOcclusionTarget = hit.mHit ? 0.f : 1.f;\n        }\n        else if (!useAndroidSunOcclusion)\n            mAndroidSunOcclusionTarget = 1.f;\n\n        const float responseSpeed = mAndroidSunOcclusionTarget < mAndroidSunOcclusion ? 18.f : 10.f;\n        const float response = std::min(1.f, safeDt * responseSpeed);\n        mAndroidSunOcclusion += (mAndroidSunOcclusionTarget - mAndroidSunOcclusion) * response;\n        mAndroidSunOcclusion = std::max(0.f, std::min(1.f, mAndroidSunOcclusion));\n        mPostProcessor->getStateUpdater()->setSunOcclusion(mAndroidSunOcclusion);\n    }\n#endif\n\n    void RenderingManager::update(float dt, bool paused)\n''',
         'renderingmanager.cpp/CPU ray helper')
     text = replace_once(text,
-        '''        mCamera->update(dt, paused);\n\n        bool isUnderwater = mWater->isUnderwater(mCamera->getPosition());\n''',
-        '''        mCamera->update(dt, paused);\n#ifdef ANDROID\n        updateAndroidSunOcclusion(dt);\n#endif\n\n        bool isUnderwater = mWater->isUnderwater(mCamera->getPosition());\n''',
+        '''        mCamera->update(dt, paused);\n\n        float fogStart = mFog->getFogStart(false);\n''',
+        '''        mCamera->update(dt, paused);\n#ifdef ANDROID\n        updateAndroidSunOcclusion(dt);\n#endif\n\n        float fogStart = mFog->getFogStart(false);\n''',
         'renderingmanager.cpp/update order')
     renderingmanager.write_text(text, encoding='utf-8', newline='\n')
     print('Applied Android CPU scene-ray sun occlusion.')
@@ -1392,9 +1292,6 @@ for marker, body in (
     (RUNTIME_MARKER, android_text),
     (loading_marker, loading_text),
     (cursor_marker, windowmanager_text),
-    (fog_uniform_marker, stateupdater_text),
-    (object_fog_marker, objects_frag_text),
-    (object_fog_marker, fog_glsl_text),
     (additive_fog_marker, objects_frag_text),
     (shadow_compare_marker, shadow_fragment_text),
     (shadow_compare_marker, mwshadowtechnique_text),
