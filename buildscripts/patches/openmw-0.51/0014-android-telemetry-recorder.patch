@@ -1,16 +1,30 @@
-From fc39f6e5c903c323b42d1588dd29c1987c589d77 Mon Sep 17 00:00:00 2001
+From bf72c4158fef0c6e9a8ee3a87c2d1c9a792ca7e2 Mon Sep 17 00:00:00 2001
 From: ZCode <zcode@localhost>
-Date: Wed, 23 Dec 2026 15:19:51 -0500
+Date: Wed, 23 Dec 2026 15:31:39 -0500
 Subject: [PATCH] Android: on-device JSONL telemetry recorder surface
 
 ---
+ apps/openmw/CMakeLists.txt           |   2 +-
  apps/openmw/mwinput/androiddebug.cpp |  11 +
  apps/openmw/mwinput/androidtelem.cpp | 404 +++++++++++++++++++++++++++
  apps/openmw/mwinput/androidtelem.hpp |  28 ++
- 3 files changed, 443 insertions(+)
+ 4 files changed, 444 insertions(+), 1 deletion(-)
  create mode 100644 apps/openmw/mwinput/androidtelem.cpp
  create mode 100644 apps/openmw/mwinput/androidtelem.hpp
 
+diff --git a/apps/openmw/CMakeLists.txt b/apps/openmw/CMakeLists.txt
+index b79d705..0379d06 100644
+--- a/apps/openmw/CMakeLists.txt
++++ b/apps/openmw/CMakeLists.txt
+@@ -27,7 +27,7 @@ add_openmw_dir (mwrender
+     )
+ 
+ add_openmw_dir (mwinput
+-    actions actionmanager androiddebug bindingsmanager controllermanager controlswitch
++    actions actionmanager androiddebug androidtelem bindingsmanager controllermanager controlswitch
+     inputmanagerimp mousemanager keyboardmanager sensormanager gyromanager
+     )
+ 
 diff --git a/apps/openmw/mwinput/androiddebug.cpp b/apps/openmw/mwinput/androiddebug.cpp
 index 925dedf..763c307 100644
 --- a/apps/openmw/mwinput/androiddebug.cpp
