@@ -53,7 +53,7 @@ index 591b0da460..a4beff5703 100644
  namespace MWInput
  {
      ControllerManager::ControllerManager(BindingsManager* bindingsManager, MouseManager* mouseManager,
-@@ -642,4 +665,125 @@ namespace MWInput
+@@ -642,4 +665,131 @@ namespace MWInput
      {
          MWBase::Environment::get().getLuaManager()->inputEvent({ MWBase::LuaManager::InputEvent::TouchReleased, arg });
      }
@@ -106,6 +106,12 @@ index 591b0da460..a4beff5703 100644
 +
 +        MWBase::World* world = MWBase::Environment::get().getWorld();
 +        const MWWorld::Ptr player = world->getPlayerPtr();
++        // androidDebugPoll answers a STATE request on the engine thread; on
++        // the title/loading screens the player has no cell yet, so guard the
++        // cell description dereference below.
++        if (player.isEmpty() || player.getCell() == nullptr
++            || player.getCell()->getCell() == nullptr)
++            return;
 +        const ESM::Position& pos = player.getRefData().getPosition();
 +        const MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
 +

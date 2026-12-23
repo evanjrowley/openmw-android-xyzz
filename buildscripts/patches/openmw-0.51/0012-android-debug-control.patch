@@ -54,7 +54,7 @@ new file mode 100644
 index 0000000000..7b3c2ed1d3
 --- /dev/null
 +++ b/apps/openmw/mwinput/androiddebug.cpp
-@@ -0,0 +1,661 @@
+@@ -0,0 +1,668 @@
 +#include "androiddebug.hpp"
 +
 +#include "controllermanager.hpp"
@@ -316,6 +316,13 @@ index 0000000000..7b3c2ed1d3
 +            {
 +                (void)cm;
 +                const MWWorld::Ptr player = playerPtr();
++                // emitState runs every frame while streaming/pending; on the
++                // title and loading screens the player has no cell yet
++                // (CellStore::getCell() is null), so bail out before the
++                // cell description dereference below.
++                if (player.isEmpty() || player.getCell() == nullptr
++                    || player.getCell()->getCell() == nullptr)
++                    return;
 +                const ESM::Position& pos = player.getRefData().getPosition();
 +                const MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
 +
