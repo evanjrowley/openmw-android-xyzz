@@ -6,8 +6,8 @@ name: CI
 
 on:
   push:
-    branches: [openmw-0.51, master]
-    tags: ['0.51.0-*']
+    branches: [openmw-0.51, openmw-0.52, master]
+    tags: ['0.51.0-*', '0.52.0-*']
   pull_request:
 
 jobs:
@@ -59,8 +59,8 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'app/build.gradle', 'build.gradle') }}
 
-      - name: Check out OpenMW 0.51 source
-        run: git clone --branch openmw-0.51.0 --depth 1 https://github.com/OpenMW/openmw.git ../openmw-0.51
+      - name: Check out OpenMW 0.52 source
+        run: git clone --branch openmw-52-rc4 --depth 1 https://github.com/OpenMW/openmw.git ../openmw-0.52
 
       - name: Build host ICU (required once for the ICU cross-build)
         run: nix develop -c bash buildscripts/build-icu-host.sh

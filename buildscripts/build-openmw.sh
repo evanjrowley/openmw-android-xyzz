@@ -1,15 +1,18 @@
 #!/bin/bash
 
-# Phase 2: cross-build libopenmw.so from OpenMW 0.51 for Android.
+# Phase 2: cross-build libopenmw.so from OpenMW 0.52 for Android.
 #
 # Usage (from the Nix environment, see ../flake.nix):
 #   ./build-openmw.sh [--arch arm64] [--debug]
 #
 # Expects the OpenMW source in a git checkout/worktree at the pinned tag
-# (default ../openmw-0.51 relative to this repository; override with
+# (default ../openmw-0.52 relative to this repository; override with
 # OPENMW_SRC). The vendored Andiweli openmw051-final Android runtime stack
 # (patches/openmw-0.51-android/) is applied first, then our port series
 # from patches/openmw-0.51/ with `git apply` (all idempotent).
+#
+# SPIKE: pointed at 0.52-rc4; the 0.51 patch stacks are still applied as-is
+# so the first CI pass enumerates exactly which hunks need re-anchoring.
 
 set -e
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
@@ -17,7 +20,7 @@ cd $DIR
 
 ARCH="arm64"
 BUILD_TYPE="Release"
-OPENMW_REF="openmw-0.51.0"
+OPENMW_REF="openmw-52-rc4"
 
 while [[ $# -gt 0 ]]; do
 	case $1 in
@@ -44,7 +47,7 @@ if [[ -z $ANDROID_NDK_ROOT || ! -d $ANDROID_NDK_ROOT ]]; then
 fi
 
 REPO_ROOT=$(cd $DIR/.. && pwd)
-OPENMW_SRC=${OPENMW_SRC:-$REPO_ROOT/../openmw-0.51}
+OPENMW_SRC=${OPENMW_SRC:-$REPO_ROOT/../openmw-0.52}
 PREFIX=$DIR/prefix/$ARCH
 BUILD_DIR=$DIR/build/openmw-$ARCH
 ICU_HOST=$DIR/icu-host/icu4c/source
