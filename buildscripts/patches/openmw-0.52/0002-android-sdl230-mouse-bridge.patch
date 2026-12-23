@@ -1,0 +1,74 @@
+diff --git a/apps/openmw/androidmain.cpp b/apps/openmw/androidmain.cpp
+index 2ffc7c8b61..87aaab967a 100644
+--- a/apps/openmw/androidmain.cpp
++++ b/apps/openmw/androidmain.cpp
+@@ -14,6 +14,8 @@ int stderr = 0; // Hack: fix linker error
+ #include <osg/OperationThread>
+ #include <osgViewer/Viewer>
+ 
++#include <algorithm>
++
+ /*******************************************************************************
+  Functions called by JNI
+  *******************************************************************************/
+@@ -45,17 +47,55 @@ extern "C" int Java_org_libsdl_app_SDLActivity_isMouseShown(JNIEnv* env, jclass
+     return SDL_ShowCursor(SDL_QUERY);
+ }
+ 
+-extern SDL_Window* Android_Window;
+-extern "C" int SDL_SendMouseMotion(SDL_Window* window, int mouseID, int relative, int x, int y);
++// SDL 2.30 no longer exports SDL_SendMouseMotion/SDL_SendMouseButton or
++// Android_Window; inject synthetic events through the public SDL_PushEvent.
++static SDL_Window* omwWindow()
++{
++    SDL_Window* win = SDL_GetKeyboardFocus();
++    if (!win)
++        win = SDL_GetWindowFromID(1);
++    return win;
++}
++
+ extern "C" void Java_org_libsdl_app_SDLActivity_sendRelativeMouseMotion(JNIEnv* env, jclass cls, int x, int y)
+ {
+-    SDL_SendMouseMotion(Android_Window, 0, 1, x, y);
++    SDL_Window* win = omwWindow();
++    if (!win)
++        return;
++
++    static int px = 0;
++    static int py = 0;
++    int w = 0;
++    int h = 0;
++    SDL_GetWindowSize(win, &w, &h);
++    px = std::min(std::max(px + x, 0), w > 0 ? w - 1 : 0);
++    py = std::min(std::max(py + y, 0), h > 0 ? h - 1 : 0);
++
++    SDL_Event ev;
++    SDL_memset(&ev, 0, sizeof(ev));
++    ev.type = SDL_MOUSEMOTION;
++    ev.motion.windowID = SDL_GetWindowID(win);
++    ev.motion.x = px;
++    ev.motion.y = py;
++    ev.motion.xrel = x;
++    ev.motion.yrel = y;
++    SDL_PushEvent(&ev);
+ }
+ 
+-extern "C" int SDL_SendMouseButton(SDL_Window* window, int mouseID, Uint8 state, Uint8 button);
+ extern "C" void Java_org_libsdl_app_SDLActivity_sendMouseButton(JNIEnv* env, jclass cls, int state, int button)
+ {
+-    SDL_SendMouseButton(Android_Window, 0, state, button);
++    SDL_Window* win = omwWindow();
++    if (!win)
++        return;
++
++    SDL_Event ev;
++    SDL_memset(&ev, 0, sizeof(ev));
++    ev.type = state ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
++    ev.button.windowID = SDL_GetWindowID(win);
++    ev.button.button = button;
++    ev.button.state = state ? SDL_PRESSED : SDL_RELEASED;
++    ev.button.clicks = 1;
++    SDL_PushEvent(&ev);
+ }
+ 
+ extern "C" int Java_org_libsdl_app_SDLActivity_nativeInit(JNIEnv* env, jclass cls, jobject obj)

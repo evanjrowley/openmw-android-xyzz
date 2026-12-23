@@ -1,0 +1,17 @@
+diff --git a/apps/openmw/mwrender/renderingmanager.cpp b/apps/openmw/mwrender/renderingmanager.cpp
+index cf058bd0bc..54fd5b0a84 100644
+--- a/apps/openmw/mwrender/renderingmanager.cpp
++++ b/apps/openmw/mwrender/renderingmanager.cpp
+@@ -233,7 +233,12 @@ namespace MWRender
+ 
+         mDebugDraw = new Debug::DebugDrawer(mResourceSystem->getSceneManager()->getShaderManager());
+         mDebugDraw->setNodeMask(Mask_Debug);
++        // (openmw) GLES2/gl4es: the debug program yields no per-context
++        // program object, crashing DebugCustomDraw::drawImplementation when
++        // drawn. Nothing in normal gameplay needs it - keep it detached.
++#ifndef ANDROID
+         sceneRoot->addChild(mDebugDraw);
++#endif
+ 
+         mResourceSystem->getSceneManager()->setIncrementalCompileOperation(mViewer->getIncrementalCompileOperation());
+ 

@@ -1,0 +1,515 @@
+From 7a4e0b44f4466f49af6dcb77777d0880e355f881 Mon Sep 17 00:00:00 2001
+From: ZCode <zcode@localhost>
+Date: Wed, 23 Dec 2026 15:38:59 -0500
+Subject: [PATCH] Android: on-device JSONL telemetry recorder surface
+
+---
+ apps/openmw/CMakeLists.txt           |   2 +-
+ apps/openmw/mwinput/androiddebug.cpp |  11 +
+ apps/openmw/mwinput/androidtelem.cpp | 404 +++++++++++++++++++++++++++
+ apps/openmw/mwinput/androidtelem.hpp |  28 ++
+ 4 files changed, 444 insertions(+), 1 deletion(-)
+ create mode 100644 apps/openmw/mwinput/androidtelem.cpp
+ create mode 100644 apps/openmw/mwinput/androidtelem.hpp
+
+diff --git a/apps/openmw/CMakeLists.txt b/apps/openmw/CMakeLists.txt
+index b79d705..0379d06 100644
+--- a/apps/openmw/CMakeLists.txt
++++ b/apps/openmw/CMakeLists.txt
+@@ -27,7 +27,7 @@ add_openmw_dir (mwrender
+     )
+ 
+ add_openmw_dir (mwinput
+-    actions actionmanager androiddebug bindingsmanager controllermanager controlswitch
++    actions actionmanager androiddebug androidtelem bindingsmanager controllermanager controlswitch
+     inputmanagerimp mousemanager keyboardmanager sensormanager gyromanager
+     )
+ 
+diff --git a/apps/openmw/mwinput/androiddebug.cpp b/apps/openmw/mwinput/androiddebug.cpp
+index 925dedf..763c307 100644
+--- a/apps/openmw/mwinput/androiddebug.cpp
++++ b/apps/openmw/mwinput/androiddebug.cpp
+@@ -1,4 +1,5 @@
+ #include "androiddebug.hpp"
++#include "androidtelem.hpp"
+ 
+ #include "controllermanager.hpp"
+ 
+@@ -392,6 +393,8 @@ namespace MWInput
+                 else
+                     out << " servo=" << sServoReport;
+ 
++                out << " telem=" << (AndroidTelem::enabled() ? "on" : "off");
++
+                 Log(Debug::Info) << "[Android DebugState] " << out.str();
+             }
+ 
+@@ -707,6 +710,8 @@ namespace MWInput
+             if (sProbePending.exchange(false))
+                 probeQuery(sProbeDx.load(std::memory_order_relaxed), sProbeDy.load(std::memory_order_relaxed),
+                     sProbeDist.load(std::memory_order_relaxed));
++
++            AndroidTelem::tick(dt);
+         }
+ 
+ #ifdef __ANDROID__
+@@ -802,6 +807,12 @@ namespace MWInput
+             sProbeDist.store(dist, std::memory_order_relaxed);
+             sProbePending.store(true, std::memory_order_release);
+         }
++
++        extern "C" JNIEXPORT void JNICALL
++            Java_debug_DebugInputReceiver_nativeTelem(JNIEnv*, jclass, jboolean on)
++        {
++            AndroidTelem::setEnabled(on);
++        }
+ #endif
+     }
+ }
+diff --git a/apps/openmw/mwinput/androidtelem.cpp b/apps/openmw/mwinput/androidtelem.cpp
+new file mode 100644
+index 0000000..e3aad0b
+--- /dev/null
++++ b/apps/openmw/mwinput/androidtelem.cpp
+@@ -0,0 +1,404 @@
++#include "androidtelem.hpp"
++
++#include <components/debug/debuglog.hpp>
++#include <components/esm3/loaddoor.hpp>
++
++#include "../mwbase/environment.hpp"
++#include "../mwbase/mechanicsmanager.hpp"
++#include "../mwbase/windowmanager.hpp"
++#include "../mwbase/world.hpp"
++#include "../mwworld/cellstore.hpp"
++#include "../mwworld/class.hpp"
++#include "../mwworld/refdata.hpp"
++
++#include <osg/Vec3f>
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <ctime>
++#include <filesystem>
++#include <fstream>
++#include <iomanip>
++#include <sstream>
++#include <string>
++#include <vector>
++
++namespace MWInput
++{
++    namespace AndroidTelem
++    {
++        namespace
++        {
++            // Toggle from the TELEM broadcast (binder thread) vs. the engine
++            // thread that actually owns the files.
++            std::atomic<bool> sEnabled{ false };
++            std::atomic<bool> sManual{ false }; // set once a broadcast toggles
++
++            // Engine-thread-only session state.
++            std::filesystem::path sBaseDir;
++            std::filesystem::path sSessionDir;
++            std::ofstream sEvents;
++            std::uint64_t sBytes = 0;      // bytes in the current chunk
++            std::uint64_t sTotalBytes = 0; // bytes across all chunks
++            std::uint64_t sLines = 0;
++            int sChunk = 0;
++            bool sActive = false;
++            std::uint64_t sStartMs = 0;
++            int sFrameCounter = 0;
++
++            // Spec from the recorder surface commit: 4 MB chunks, 20 MB per
++            // session, 200 MB total with oldest-first deletion.
++            constexpr std::uint64_t kChunkBytes = 4ull * 1024 * 1024;
++            constexpr std::uint64_t kSessionBytes = 20ull * 1024 * 1024;
++            constexpr std::uint64_t kTotalBytes = 200ull * 1024 * 1024;
++            constexpr int kCaptureFrames = 30; // one event every 30 frames
++
++            const MWWorld::Ptr playerPtr()
++            {
++                return MWBase::Environment::get().getWorld()->getPlayerPtr();
++            }
++
++            bool envAutoStart()
++            {
++                const char* v = std::getenv("OPENMW_TELEM");
++                return v != nullptr && v[0] != '0';
++            }
++
++            std::filesystem::path baseDir()
++            {
++                if (const char* v = std::getenv("OPENMW_TELEM_DIR"); v != nullptr && v[0] != '\0')
++                    return std::filesystem::path(v);
++                return std::filesystem::path("/sdcard/omw_nightly/telemetry");
++            }
++
++            std::uint64_t epochMs()
++            {
++                return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
++                    std::chrono::system_clock::now().time_since_epoch())
++                                                      .count());
++            }
++
++            std::string timestamp()
++            {
++                const std::time_t t = std::time(nullptr);
++                const std::tm* tm = std::localtime(&t);
++                char buf[32];
++                std::strftime(buf, sizeof(buf), "%Y%m%d-%H%M%S", tm);
++                return buf;
++            }
++
++            std::string jsonEscape(const std::string& s)
++            {
++                std::string out;
++                out.reserve(s.size() + 8);
++                for (char c : s)
++                {
++                    switch (c)
++                    {
++                        case '"':
++                            out += "\\\"";
++                            break;
++                        case '\\':
++                            out += "\\\\";
++                            break;
++                        case '\n':
++                            out += "\\n";
++                            break;
++                        case '\r':
++                            out += "\\r";
++                            break;
++                        case '\t':
++                            out += "\\t";
++                            break;
++                        default:
++                            if (static_cast<unsigned char>(c) < 0x20)
++                            {
++                                char hex[8];
++                                std::snprintf(hex, sizeof(hex), "\\u%04x", static_cast<unsigned char>(c));
++                                out += hex;
++                            }
++                            else
++                                out += c;
++                    }
++                }
++                return out;
++            }
++
++            // True while the player is actually in a loaded cell; the world
++            // accessors below are only safe when this holds (the same guard
++            // the debug-state emitters use, to avoid the loading-screen
++            // null-cell crash).
++            bool playerInCell(const MWWorld::Ptr& player)
++            {
++                return !player.isEmpty() && player.getCell() != nullptr
++                    && player.getCell()->getCell() != nullptr;
++            }
++
++            struct CensusEntry
++            {
++                std::string name;
++                float dist = -1.f;
++                float bearing = 0.f;
++            };
++
++            std::vector<CensusEntry> census(const MWWorld::Ptr& player, const ESM::Position& pos, int max)
++            {
++                std::vector<CensusEntry> out;
++                if (!playerInCell(player))
++                    return out;
++
++                std::vector<MWWorld::Ptr> actors;
++                MWBase::Environment::get().getMechanicsManager()->getActorsInRange(
++                    osg::Vec3f(pos.pos[0], pos.pos[1], pos.pos[2]), 4000.f, actors);
++
++                std::vector<std::pair<float, MWWorld::Ptr>> ranked;
++                for (const MWWorld::Ptr& actor : actors)
++                {
++                    if (actor == player || actor.isEmpty())
++                        continue;
++                    const float* ap = actor.getRefData().getPosition().pos;
++                    const float dx = ap[0] - pos.pos[0];
++                    const float dy = ap[1] - pos.pos[1];
++                    ranked.emplace_back(std::sqrt(dx * dx + dy * dy), actor);
++                }
++                std::sort(ranked.begin(), ranked.end(),
++                    [](const auto& a, const auto& b) { return a.first < b.first; });
++
++                for (const auto& [dist, actor] : ranked)
++                {
++                    if (static_cast<int>(out.size()) >= max)
++                        break;
++                    const float* ap = actor.getRefData().getPosition().pos;
++                    const float bearing = std::atan2(ap[0] - pos.pos[0], ap[1] - pos.pos[1])
++                            * 57.2957795f
++                        - pos.rot[2] * 57.2957795f;
++                    CensusEntry e;
++                    e.name = std::string(actor.getClass().getName(actor));
++                    e.dist = dist;
++                    e.bearing = bearing;
++                    out.push_back(std::move(e));
++                }
++                return out;
++            }
++
++            void openChunk()
++            {
++                if (sEvents.is_open())
++                    sEvents.close();
++                std::ostringstream name;
++                name << "events-" << sChunk << ".jsonl";
++                sEvents.open(sSessionDir / name.str(), std::ios::out | std::ios::app);
++                sBytes = 0;
++            }
++
++            void writeManifest(std::uint64_t endMs, bool running, const std::string& playerName,
++                const std::vector<CensusEntry>& cells)
++            {
++                std::ofstream f(sSessionDir / "manifest.json", std::ios::out | std::ios::trunc);
++                f << "{\"start_ms\":" << sStartMs << ",\"end_ms\":" << endMs
++                  << ",\"running\":" << (running ? "true" : "false")
++                  << ",\"player\":\"" << jsonEscape(playerName) << "\""
++                  << ",\"lines\":" << sLines << ",\"bytes\":" << sTotalBytes
++                  << ",\"chunks\":" << (sChunk + 1) << ",\"cells\":[";
++                for (std::size_t i = 0; i < cells.size(); ++i)
++                {
++                    if (i != 0)
++                        f << ',';
++                    f << "{\"name\":\"" << jsonEscape(cells[i].name) << "\""
++                      << ",\"dist\":" << cells[i].dist << ",\"bearing\":" << cells[i].bearing << '}';
++                }
++                f << "]}";
++            }
++
++            void enforceTotalCap()
++            {
++                std::vector<std::pair<std::uint64_t, std::filesystem::path>> sessions;
++                std::uint64_t total = 0;
++                std::error_code ec;
++                for (const auto& entry : std::filesystem::directory_iterator(sBaseDir, ec))
++                {
++                    if (ec || !entry.is_directory())
++                        continue;
++                    std::uint64_t size = 0;
++                    for (const auto& f : std::filesystem::recursive_directory_iterator(entry.path(), ec))
++                    {
++                        if (!ec && f.is_regular_file())
++                            size += f.file_size();
++                    }
++                    sessions.emplace_back(
++                        entry.last_write_time(ec).time_since_epoch().count(), entry.path());
++                    total += size;
++                }
++                std::sort(sessions.begin(), sessions.end());
++                for (const auto& [mtime, dir] : sessions)
++                {
++                    if (total <= kTotalBytes)
++                        break;
++                    std::uint64_t size = 0;
++                    for (const auto& f : std::filesystem::recursive_directory_iterator(dir, ec))
++                    {
++                        if (!ec && f.is_regular_file())
++                            size += f.file_size();
++                    }
++                    std::error_code rmec;
++                    std::filesystem::remove_all(dir, rmec);
++                    if (!rmec)
++                    {
++                        total -= size;
++                        Log(Debug::Info) << "[Android Telem] cap: removed " << dir;
++                    }
++                }
++            }
++
++            void stopSession();
++
++            void startSession()
++            {
++                sBaseDir = baseDir();
++                std::error_code ec;
++                std::filesystem::create_directories(sBaseDir, ec);
++                if (ec)
++                {
++                    Log(Debug::Error) << "[Android Telem] cannot create " << sBaseDir << ": " << ec.message();
++                    sEnabled = false;
++                    return;
++                }
++                sSessionDir = sBaseDir / timestamp();
++                std::filesystem::create_directories(sSessionDir, ec);
++                if (ec)
++                {
++                    Log(Debug::Error) << "[Android Telem] cannot create session dir: " << ec.message();
++                    sEnabled = false;
++                    return;
++                }
++                sStartMs = epochMs();
++                sChunk = 0;
++                sLines = 0;
++                sTotalBytes = 0;
++                sActive = true;
++                sFrameCounter = 0;
++                openChunk();
++
++                const MWWorld::Ptr player = playerPtr();
++                std::vector<CensusEntry> cells;
++                std::string playerName = "player";
++                if (playerInCell(player))
++                {
++                    cells = census(player, player.getRefData().getPosition(), 16);
++                    const std::string n = std::string(player.getClass().getName(player));
++                    if (!n.empty())
++                        playerName = n;
++                }
++                writeManifest(epochMs(), true, playerName, cells);
++                Log(Debug::Info) << "[Android Telem] session " << sSessionDir;
++            }
++
++            void captureEvent()
++            {
++                const MWWorld::Ptr player = playerPtr();
++                if (!playerInCell(player))
++                    return; // title / loading: nothing to record yet
++
++                const ESM::Position& pos = player.getRefData().getPosition();
++                const MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
++                const MWWorld::Ptr focus = MWBase::Environment::get().getWorld()->getFocusObject();
++
++                std::ostringstream out;
++                out << std::fixed << std::setprecision(1)
++                    << "{\"t\":" << static_cast<float>(epochMs() - sStartMs) / 1000.f << ",\"pos\":["
++                    << pos.pos[0] << ',' << pos.pos[1] << ',' << pos.pos[2] << ']' << std::setprecision(2)
++                    << ",\"yaw\":" << pos.rot[2] * 57.2957795f << ",\"pitch\":" << pos.rot[0] * 57.2957795f
++                    << ",\"cell\":\"" << jsonEscape(std::string(player.getCell()->getCell()->getDescription())) << '"'
++                    << ",\"gui\":" << (winMgr->isGuiMode() ? static_cast<int>(winMgr->getMode()) : -1)
++                    << ",\"faced\":\""
++                    << (focus.isEmpty() ? "" : jsonEscape(std::string(focus.getClass().getName(focus)))) << '"';
++
++                const std::vector<CensusEntry> nearby = census(player, pos, 6);
++                out << ",\"actors\":[";
++                for (std::size_t i = 0; i < nearby.size(); ++i)
++                {
++                    if (i != 0)
++                        out << ',';
++                    out << "{\"name\":\"" << jsonEscape(nearby[i].name) << "\",\"dist\":" << nearby[i].dist
++                        << ",\"bearing\":" << nearby[i].bearing << '}';
++                }
++                out << "]}";
++
++                const std::string line = out.str();
++                sEvents << line << '\n';
++                sBytes += line.size() + 1;
++                sTotalBytes += line.size() + 1;
++                ++sLines;
++
++                if (sBytes >= kChunkBytes)
++                {
++                    Log(Debug::Info) << "[Android Telem] flush " << sSessionDir << " (chunk " << sChunk << ")";
++                    ++sChunk;
++                    openChunk();
++                }
++                if (sTotalBytes >= kSessionBytes)
++                {
++                    Log(Debug::Info) << "[Android Telem] stopped, session full";
++                    stopSession();
++                }
++            }
++
++            void stopSession()
++            {
++                if (!sActive)
++                    return;
++                const std::uint64_t endMs = epochMs();
++                if (sEvents.is_open())
++                    sEvents.close();
++                const MWWorld::Ptr player = playerPtr();
++                std::vector<CensusEntry> cells;
++                std::string playerName = "player";
++                if (playerInCell(player))
++                {
++                    cells = census(player, player.getRefData().getPosition(), 16);
++                    const std::string n = std::string(player.getClass().getName(player));
++                    if (!n.empty())
++                        playerName = n;
++                }
++                sActive = false;
++                writeManifest(endMs, false, playerName, cells);
++                Log(Debug::Info) << "[Android Telem] stopped, " << sSessionDir;
++                enforceTotalCap();
++            }
++        }
++
++        void tick(float dt)
++        {
++            (void)dt;
++
++            if (!sManual)
++                sEnabled = envAutoStart(); // follow OPENMW_TELEM=1 until a broadcast toggles
++
++            if (sEnabled && !sActive)
++                startSession();
++            else if (!sEnabled && sActive)
++                stopSession();
++
++            if (sActive && ++sFrameCounter >= kCaptureFrames)
++            {
++                sFrameCounter = 0;
++                captureEvent();
++            }
++        }
++
++        void setEnabled(bool on)
++        {
++            sManual = true;
++            sEnabled = on;
++        }
++
++        bool enabled()
++        {
++            return sEnabled.load(std::memory_order_relaxed);
++        }
++    }
++}
+diff --git a/apps/openmw/mwinput/androidtelem.hpp b/apps/openmw/mwinput/androidtelem.hpp
+new file mode 100644
+index 0000000..6123a75
+--- /dev/null
++++ b/apps/openmw/mwinput/androidtelem.hpp
+@@ -0,0 +1,28 @@
++#ifndef OPENMW_MWINPUT_ANDROIDTELEM_HPP
++#define OPENMW_MWINPUT_ANDROIDTELEM_HPP
++
++namespace MWInput
++{
++    // OPENMW_ANDROID_051_TELEMETRY_RECORDER: on-device JSONL telemetry
++    // recorder, toggled by the TELEM broadcast (nativeTelem) and auto-started
++    // by OPENMW_TELEM=1 (set by the launcher "Telemetry recording" checkbox).
++    // Sessions land under <OPENMW_TELEM_DIR|/sdcard/omw_nightly/telemetry>/
++    // <timestamp>/ as events-NNN.jsonl + manifest.json (4 MB chunks, 20 MB per
++    // session, 200 MB total with oldest-first deletion). Hosted in
++    // androidtelem.cpp so the debug-control patch (0012) stays focused.
++    namespace AndroidTelem
++    {
++        // Per-frame work (start/stop sessions, periodic capture, cap
++        // enforcement). Called from AndroidDebug::tick on the engine thread.
++        void tick(float dt);
++
++        // Toggle recording (called from the TELEM broadcast JNI on a binder
++        // thread; the actual file work happens on the engine thread in tick).
++        void setEnabled(bool on);
++
++        // True while recording is enabled; surfaced as `telem=` in STATE.
++        bool enabled();
++    }
++}
++
++#endif
+-- 
+2.54.0
+

@@ -60,7 +60,7 @@ if [[ ! -e $OPENMW_SRC/.git ]]; then
 fi
 
 echo "==> Applying Android runtime stack (Andiweli openmw051-final) to $OPENMW_SRC"
-ANDROID_STACK=$DIR/patches/openmw-0.51-android
+ANDROID_STACK=$DIR/patches/openmw-0.52-android
 STACK_PATCH=$ANDROID_STACK/0001-ndk-r26-stringstream-compat.patch
 if git -C $OPENMW_SRC apply --check "$STACK_PATCH" 2>/dev/null; then
 	git -C $OPENMW_SRC apply "$STACK_PATCH"
@@ -79,7 +79,7 @@ for script in apply-android-runtime-baseline apply-android-gl4es-core-inline \
 done
 
 echo "==> Applying Android port patches to $OPENMW_SRC"
-for p in $DIR/patches/openmw-0.51/*.patch; do
+for p in $DIR/patches/openmw-0.52/*.patch; do
 	if git -C $OPENMW_SRC apply --check "$p" 2>/dev/null; then
 		git -C $OPENMW_SRC apply "$p"
 		echo "    applied $(basename $p)"
