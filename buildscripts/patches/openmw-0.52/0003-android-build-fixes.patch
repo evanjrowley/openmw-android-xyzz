@@ -20,7 +20,7 @@ index 3fc1b8321e..3570fc1615 100644
      osgdb_dds
      osgdb_freetype
      osgdb_jpeg
-@@ -305,6 +307,12 @@ set(USED_OSG_PLUGINS
+@@ -305,4 +307,10 @@ set(USED_OSG_PLUGINS
      osgdb_serializers_osg
      osgdb_tga)
  
@@ -30,9 +30,7 @@ index 3fc1b8321e..3570fc1615 100644
 +    list(APPEND USED_OSG_PLUGINS osgdb_dae)
 +endif()
 +
- if(NOT COLLADA_DOM_VERSION_MAJOR)
-     set(COLLADA_DOM_VERSION_MAJOR 2)
- endif()
+ option(OPENMW_USE_SYSTEM_ICU "Use system ICU library instead of internal. If disabled, requires autotools" ON)
 diff --git a/apps/openmw/CMakeLists.txt b/apps/openmw/CMakeLists.txt
 index 17c4e96b16..09243dcce6 100644
 --- a/apps/openmw/CMakeLists.txt

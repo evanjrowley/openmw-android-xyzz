@@ -1,5 +1,5 @@
 diff --git a/apps/openmw/mwbase/windowmanager.hpp b/apps/openmw/mwbase/windowmanager.hpp
-index 273294bd12..b374b1a790 100644
+index 4c1caea..e5a6e00 100644
 --- a/apps/openmw/mwbase/windowmanager.hpp
 +++ b/apps/openmw/mwbase/windowmanager.hpp
 @@ -118,6 +118,12 @@ namespace MWBase
@@ -16,18 +16,18 @@ index 273294bd12..b374b1a790 100644
  
          virtual void pushGuiMode(MWGui::GuiMode mode, const MWWorld::Ptr& arg) = 0;
 diff --git a/apps/openmw/mwgui/settingswindow.cpp b/apps/openmw/mwgui/settingswindow.cpp
-index 08e4db6d5b..be24d94133 100644
+index ba4e563..34374ff 100644
 --- a/apps/openmw/mwgui/settingswindow.cpp
 +++ b/apps/openmw/mwgui/settingswindow.cpp
-@@ -281,6 +281,7 @@ namespace MWGui
+@@ -300,6 +300,7 @@ namespace MWGui
          getWidget(mSecondaryLanguage, "SecondaryLanguage");
          getWidget(mGmstOverridesL10n, "GmstOverridesL10nButton");
          getWidget(mWindowModeHint, "WindowModeHint");
 +        getWidget(mFpsToggleButton, "FpsToggleButton");
-         getWidget(mLightingMethodButton, "LightingMethodButton");
+         getWidget(mClusteredLightingButton, "ClusteredLightingButton");
          getWidget(mLightsResetButton, "LightsResetButton");
          getWidget(mMaxLights, "MaxLights");
-@@ -332,6 +333,17 @@ namespace MWGui
+@@ -369,6 +370,17 @@ namespace MWGui
          mWindowModeList->eventComboChangePosition += MyGUI::newDelegate(this, &SettingsWindow::onWindowModeChanged);
          mVSyncModeList->eventComboChangePosition += MyGUI::newDelegate(this, &SettingsWindow::onVSyncModeChanged);
  
@@ -45,7 +45,7 @@ index 08e4db6d5b..be24d94133 100644
          mKeyboardSwitch->eventMouseButtonClick += MyGUI::newDelegate(this, &SettingsWindow::onKeyboardSwitchClicked);
          mControllerSwitch->eventMouseButtonClick
              += MyGUI::newDelegate(this, &SettingsWindow::onControllerSwitchClicked);
-@@ -703,6 +715,16 @@ namespace MWGui
+@@ -722,6 +734,16 @@ namespace MWGui
          }
      }
  
@@ -63,10 +63,10 @@ index 08e4db6d5b..be24d94133 100644
      {
          auto& generalSettings = Settings::general();
 diff --git a/apps/openmw/mwgui/settingswindow.hpp b/apps/openmw/mwgui/settingswindow.hpp
-index 60b3e26372..3eb871d17b 100644
+index 12119bd..717c510 100644
 --- a/apps/openmw/mwgui/settingswindow.hpp
 +++ b/apps/openmw/mwgui/settingswindow.hpp
-@@ -58,6 +58,7 @@ namespace MWGui
+@@ -68,6 +68,7 @@ namespace MWGui
          MyGUI::Button* mGmstOverridesL10n;
  
          MyGUI::Widget* mWindowModeHint;
@@ -74,20 +74,21 @@ index 60b3e26372..3eb871d17b 100644
  
          // controls
          MyGUI::ScrollView* mControlsBox;
-@@ -85,6 +86,7 @@ namespace MWGui
+@@ -98,6 +99,8 @@ namespace MWGui
+         void onResolutionCancel();
          void highlightCurrentResolution();
  
-         void onRefractionButtonClicked(MyGUI::Widget* sender);
 +        void onFpsToggleButtonClicked(MyGUI::Widget* sender);
++
          void onWaterTextureSizeChanged(MyGUI::ComboBox* sender, size_t pos);
          void onWaterReflectionDetailChanged(MyGUI::ComboBox* sender, size_t pos);
          void onWaterRainRippleDetailChanged(MyGUI::ComboBox* sender, size_t pos);
 diff --git a/apps/openmw/mwgui/windowmanagerimp.cpp b/apps/openmw/mwgui/windowmanagerimp.cpp
-index 651c523d22..9f435f7c44 100644
+index 047c12c..e4fec51 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.cpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.cpp
-@@ -8,6 +8,8 @@
- 
+@@ -10,6 +10,8 @@
+ #include <osg/ref_ptr>
  #include <osgViewer/Viewer>
  
 +#include <osgGA/EventQueue>
@@ -95,7 +96,7 @@ index 651c523d22..9f435f7c44 100644
  #include <MyGUI_ClipboardManager.h>
  #include <MyGUI_FactoryManager.h>
  #include <MyGUI_InputManager.h>
-@@ -2088,6 +2090,19 @@ namespace MWGui
+@@ -2158,6 +2160,19 @@ namespace MWGui
              && (!isGuiMode() || (mGuiModes.size() == 1 && (getMode() == GM_MainMenu || getMode() == GM_Rest)));
      }
  
@@ -116,10 +117,10 @@ index 651c523d22..9f435f7c44 100644
      {
          mVideoWidget->playVideo("video\\" + std::string{ name });
 diff --git a/apps/openmw/mwgui/windowmanagerimp.hpp b/apps/openmw/mwgui/windowmanagerimp.hpp
-index aa9947c8a5..afbfd41f13 100644
+index 10b9400..65e2e8d 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.hpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.hpp
-@@ -145,6 +145,8 @@ namespace MWGui
+@@ -147,6 +147,8 @@ namespace MWGui
          /// (and will continually update the window while doing so)
          void playVideo(std::string_view name, bool allowSkipping, bool overrideSounds = true) override;
  
@@ -128,7 +129,7 @@ index aa9947c8a5..afbfd41f13 100644
          /// Warning: do not use MyGUI::InputManager::setKeyFocusWidget directly. Instead use this.
          void setKeyFocusWidget(MyGUI::Widget* widget) override;
  
-@@ -419,6 +421,7 @@ namespace MWGui
+@@ -429,6 +431,7 @@ namespace MWGui
  
          std::unique_ptr<MyGUIPlatform::Platform> mGuiPlatform;
          osgViewer::Viewer* mViewer;
@@ -137,10 +138,10 @@ index aa9947c8a5..afbfd41f13 100644
          std::unique_ptr<Gui::FontLoader> mFontLoader;
          std::unique_ptr<StatsWatcher> mStatsWatcher;
 diff --git a/files/data/l10n/OMWEngine/en.yaml b/files/data/l10n/OMWEngine/en.yaml
-index ad531fed8a..6caf3c8a66 100644
+index 0dace35..06d759c 100644
 --- a/files/data/l10n/OMWEngine/en.yaml
 +++ b/files/data/l10n/OMWEngine/en.yaml
-@@ -122,6 +122,11 @@ ForcePerPixelLightingTooltip: |-
+@@ -121,6 +121,11 @@ ForcePerPixelLightingTooltip: |-
  
      Note that groundcover shaders and particle effects ignore this setting.
  FrameRateHint: "Hint: press F3 to show\nthe current frame rate."
@@ -153,10 +154,10 @@ index ad531fed8a..6caf3c8a66 100644
  GammaCorrectionValue: "Gamma Correction ({value, number, ::.00})"
  GammaDark: "Dark"
 diff --git a/files/data/mygui/openmw_settings_window.layout b/files/data/mygui/openmw_settings_window.layout
-index 494371c656..30ef60f711 100644
+index 5476a43..7b04f3d 100644
 --- a/files/data/mygui/openmw_settings_window.layout
 +++ b/files/data/mygui/openmw_settings_window.layout
-@@ -320,9 +320,12 @@
+@@ -340,9 +340,12 @@
                              </Widget>
                          </Widget>
  
