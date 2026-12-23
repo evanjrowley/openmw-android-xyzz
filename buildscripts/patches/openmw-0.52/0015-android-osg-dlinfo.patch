@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ZCode <zcode@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Android: guard OSG dlinfo() search-path query (Bionic lacks it)
+
+The OpenMW 0.52 OSG fork queries the dynamic-linker search path with
+dlinfo(RTLD_DI_SERINFO), a glibc API absent from Android Bionic. Patch the
+fetched OSG via a FetchContent PATCH_COMMAND to skip it on Android.
+---
+diff --git a/extern/CMakeLists.txt b/extern/CMakeLists.txt
+index 6ff11f5..9907813 100644
+--- a/extern/CMakeLists.txt
++++ b/extern/CMakeLists.txt
+@@ -138,6 +138,9 @@ if(NOT OPENMW_USE_SYSTEM_OSG)
+         URL https://github.com/OpenMW/osg/archive/e568aace1e62de021df9955c62429cbe55516fd3.zip
+         URL_HASH SHA512=d34ec0d4e09287d288f9b8d524604f44eecdcf41dc254ccf7566dfc8d387285c413864f72d0cadd722e0c251b5712691ccd84a1f5b74b632785380c14c059942
+         SOURCE_DIR fetched/osg
++        # Android Bionic lacks the glibc dlinfo()/RTLD_DI_SERINFO API that the
++        # OpenMW OSG fork uses to query the dynamic-linker search path.
++        PATCH_COMMAND patch -p1 -t -N -i ${CMAKE_SOURCE_DIR}/extern/osg-android.patch
+     )
+     FetchContent_MakeAvailable(osg)
+ 
+diff --git a/extern/osg-android.patch b/extern/osg-android.patch
+new file mode 100644
+index 0000000..86a477d
+--- /dev/null
++++ b/extern/osg-android.patch
+@@ -0,0 +1,10 @@
++--- a/src/osgDB/FileUtils.cpp
+++++ b/src/osgDB/FileUtils.cpp
++@@ -1184,7 +1184,7 @@
++     void osgDB::appendPlatformSpecificLibraryFilePaths(FilePathList& filepath)
++     {
++-#ifdef __unix__
+++#if defined(__unix__) && !defined(__ANDROID__)
++         auto* application = dlopen(nullptr, RTLD_LAZY | RTLD_NOLOAD);
++         Dl_serinfo searchInfoSize;
++         dlinfo(application, RTLD_DI_SERINFOSIZE, &searchInfoSize);
