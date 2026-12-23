@@ -1,8 +1,8 @@
 diff --git a/components/shader/shadermanager.cpp b/components/shader/shadermanager.cpp
-index b02120709a..f9ab250f50 100644
+index d0dd7c4..316fbaf 100644
 --- a/components/shader/shadermanager.cpp
 +++ b/components/shader/shadermanager.cpp
-@@ -553,18 +553,77 @@ namespace Shader
+@@ -561,16 +561,73 @@ namespace Shader
                  return nullptr;
              }
  
@@ -19,15 +19,13 @@ index b02120709a..f9ab250f50 100644
 +            // standalone objects.
 +            if (!linkedShaderNames.empty())
 +            {
-+                lock.unlock();
 +                for (const auto& linkedShaderName : linkedShaderNames)
 +                {
-+                    auto linkedShader = getShader(linkedShaderName, defines, resolvedType);
++                    auto linkedShader = getShaderInternal(linkedShaderName, defines, resolvedType);
 +                    if (linkedShader)
 +                        shaderSource += "\n" + linkedShader->getShaderSource();
 +                }
 +                linkedShaderNames.clear();
-+                lock.lock();
 +
 +                // (openmw) repeated includes of the same header leave several
 +                // identical uniform declarations; gl4es hoists every sampler
@@ -74,9 +72,7 @@ index b02120709a..f9ab250f50 100644
              mHotReloadManager->addShaderFiles(templateName, defines);
  
 +#ifndef ANDROID
-             lock.unlock();
              getLinkedShaders(shader, linkedShaderNames, defines);
-             lock.lock();
 +#endif
  
              shaderIt = mShaders.insert(std::make_pair(std::make_pair(templateName, defines), shader)).first;
