@@ -1,0 +1,209 @@
+From 1de331d7555141006a4e6fcc2721676b56a45d66 Mon Sep 17 00:00:00 2001
+From: ZCode <zcode@localhost>
+Date: Wed, 23 Dec 2026 15:18:49 -0500
+Subject: [PATCH] Android: ROUTE + PROBE debug broadcasts (navmesh
+ reachability, raycast sensors)
+
+---
+ apps/openmw/mwinput/androiddebug.cpp | 139 +++++++++++++++++++++++++++
+ 1 file changed, 139 insertions(+)
+
+diff --git a/apps/openmw/mwinput/androiddebug.cpp b/apps/openmw/mwinput/androiddebug.cpp
+index 684a0c9..925dedf 100644
+--- a/apps/openmw/mwinput/androiddebug.cpp
++++ b/apps/openmw/mwinput/androiddebug.cpp
+@@ -5,6 +5,8 @@
+ #include <components/debug/debuglog.hpp>
+ #include <components/esm3/loaddoor.hpp>
+ #include <components/misc/strings/algorithm.hpp>
++#include <components/detournavigator/flags.hpp>
++#include <components/detournavigator/navigatorutils.hpp>
+ 
+ #include "../mwbase/environment.hpp"
+ #include "../mwbase/mechanicsmanager.hpp"
+@@ -17,6 +19,7 @@
+ #include "../mwworld/cellstore.hpp"
+ #include "../mwworld/class.hpp"
+ #include "../mwworld/doorstate.hpp"
++#include "../mwphysics/raycasting.hpp"
+ #include "../mwworld/refdata.hpp"
+ #include "../mwgui/windowbase.hpp"
+ 
+@@ -33,10 +36,12 @@
+ #include <chrono>
+ #include <cmath>
+ #include <cstdlib>
++#include <deque>
+ #include <filesystem>
+ #include <iomanip>
+ #include <memory>
+ #include <mutex>
++#include <span>
+ #include <sstream>
+ #include <string>
+ #include <vector>
+@@ -67,6 +72,13 @@ namespace MWInput
+             std::atomic<int> sStreamPeriod{ 0 }; // frames between state lines
+             int sStreamCounter = 0;
+ 
++            std::string sRouteHint;              // ROUTE target hint (one shot)
++            std::atomic<bool> sRoutePending{ false };
++            std::atomic<float> sProbeDx{ 0.f };
++            std::atomic<float> sProbeDy{ 0.f };
++            std::atomic<float> sProbeDist{ 250.f };
++            std::atomic<bool> sProbePending{ false };
++
+             enum class Servo
+             {
+                 Off = 0,
+@@ -382,6 +394,97 @@ namespace MWInput
+ 
+                 Log(Debug::Info) << "[Android DebugState] " << out.str();
+             }
++
++            // --- ROUTE (navmesh reachability) + PROBE (raycast sensor) ---
++            // Both answer a binder-thread broadcast; the query itself runs on
++            // the engine thread (tick) because it touches the world.
++
++            void routeQuery(const std::string& hint)
++            {
++                const MWWorld::Ptr player = playerPtr();
++                if (player.isEmpty() || player.getCell() == nullptr
++                    || player.getCell()->getCell() == nullptr)
++                    return;
++                Log(Debug::Info) << "[Android DebugRoute] hint='" << hint << "'";
++
++                const ESM::Position& pos = player.getRefData().getPosition();
++                const osg::Vec3f from(pos.pos[0], pos.pos[1], pos.pos[2]);
++
++                std::vector<MWWorld::Ptr> actors;
++                MWBase::Environment::get().getMechanicsManager()->getActorsInRange(from, sActorRadius, actors);
++                MWWorld::Ptr target;
++                float bestDist = 0.f;
++                const std::string needle = Misc::StringUtils::lowerCase(hint);
++                for (const MWWorld::Ptr& actor : actors)
++                {
++                    if (actor == player || actor.isEmpty())
++                        continue;
++                    if (Misc::StringUtils::lowerCase(std::string(actor.getClass().getName(actor))).find(needle)
++                        == std::string::npos)
++                        continue;
++                    const float* ap = actor.getRefData().getPosition().pos;
++                    const float dx = ap[0] - pos.pos[0];
++                    const float dy = ap[1] - pos.pos[1];
++                    const float d = std::sqrt(dx * dx + dy * dy);
++                    if (target.isEmpty() || d < bestDist)
++                    {
++                        target = actor;
++                        bestDist = d;
++                    }
++                }
++                if (target.isEmpty())
++                {
++                    Log(Debug::Info) << "[Android DebugRoute] failed: no matching target";
++                    return;
++                }
++
++                const float* tp = target.getRefData().getPosition().pos;
++                const osg::Vec3f to(tp[0], tp[1], tp[2]);
++
++                const DetourNavigator::Navigator* nav = MWBase::Environment::get().getWorld()->getNavigator();
++                if (nav == nullptr)
++                {
++                    Log(Debug::Info) << "[Android DebugRoute] failed: no navigator";
++                    return;
++                }
++                const DetourNavigator::AgentBounds bounds
++                    = MWBase::Environment::get().getWorld()->getPathfindingAgentBounds(player);
++                std::deque<osg::Vec3f> path;
++                const DetourNavigator::Status status = DetourNavigator::findPath(*nav, bounds, from, to,
++                    DetourNavigator::Flag_walk | DetourNavigator::Flag_openDoor, DetourNavigator::AreaCosts{}, 32.f,
++                    std::span<const osg::Vec3f>{}, std::back_inserter(path));
++
++                if (status == DetourNavigator::Status::Success)
++                    Log(Debug::Info) << "[Android DebugRoute] reachable hint='" << hint << "' nodes=" << path.size();
++                else
++                    Log(Debug::Info) << "[Android DebugRoute] failed: " << static_cast<int>(status);
++            }
++
++            void probeQuery(float dx, float dy, float dist)
++            {
++                const MWWorld::Ptr player = playerPtr();
++                if (player.isEmpty() || player.getCell() == nullptr
++                    || player.getCell()->getCell() == nullptr)
++                    return;
++                const ESM::Position& pos = player.getRefData().getPosition();
++                const osg::Vec3f from(pos.pos[0], pos.pos[1], pos.pos[2]);
++                osg::Vec3f dir(dx, dy, 0.f);
++                if (dir.length2() < 1e-6f)
++                    dir = osg::Vec3f(std::sin(pos.rot[2]), std::cos(pos.rot[2]), 0.f);
++                dir.normalize();
++                const osg::Vec3f to = from + dir * std::max(1.f, dist);
++
++                const MWPhysics::RayCastingResult r
++                    = MWBase::Environment::get().getWorld()->getRayCasting()->castRay(from, to);
++                if (r.mHit)
++                {
++                    const osg::Vec3f off = r.mHitPos - from;
++                    Log(Debug::Info) << "[Android DebugProbe] off=(" << off.x() << ',' << off.y() << ',' << off.z()
++                                     << ')';
++                }
++                else
++                    Log(Debug::Info) << "[Android DebugProbe] off=(none)";
++            }
+         }
+ 
+         void noteActivate(const std::string& outcome)
+@@ -590,6 +693,20 @@ namespace MWInput
+                 sStreamCounter = 0;
+                 emitState(controllerManager);
+             }
++
++            // --- route / probe sensors (navmesh reachability, raycast) ---
++            if (sRoutePending.exchange(false))
++            {
++                std::string hint;
++                {
++                    std::lock_guard<std::mutex> lock(sMutex);
++                    hint = sRouteHint;
++                }
++                routeQuery(hint);
++            }
++            if (sProbePending.exchange(false))
++                probeQuery(sProbeDx.load(std::memory_order_relaxed), sProbeDy.load(std::memory_order_relaxed),
++                    sProbeDist.load(std::memory_order_relaxed));
+         }
+ 
+ #ifdef __ANDROID__
+@@ -663,6 +780,28 @@ namespace MWInput
+             sHold.end = std::chrono::steady_clock::now()
+                 + std::chrono::milliseconds(std::max(0, static_cast<int>(durationMs)));
+         }
++
++        extern "C" JNIEXPORT void JNICALL
++            Java_debug_DebugInputReceiver_nativeRoute(JNIEnv* env, jclass, jstring hint)
++        {
++            const char* chars = hint ? env->GetStringUTFChars(hint, nullptr) : nullptr;
++            {
++                std::lock_guard<std::mutex> lock(sMutex);
++                sRouteHint = chars ? chars : "";
++            }
++            if (chars)
++                env->ReleaseStringUTFChars(hint, chars);
++            sRoutePending.store(true, std::memory_order_release);
++        }
++
++        extern "C" JNIEXPORT void JNICALL
++            Java_debug_DebugInputReceiver_nativeProbe(JNIEnv*, jclass, jfloat dx, jfloat dy, jfloat dist)
++        {
++            sProbeDx.store(dx, std::memory_order_relaxed);
++            sProbeDy.store(dy, std::memory_order_relaxed);
++            sProbeDist.store(dist, std::memory_order_relaxed);
++            sProbePending.store(true, std::memory_order_release);
++        }
+ #endif
+     }
+ }
+-- 
+2.54.0
+
