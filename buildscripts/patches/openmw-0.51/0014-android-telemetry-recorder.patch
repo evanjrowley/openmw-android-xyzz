@@ -1,6 +1,6 @@
-From bf72c4158fef0c6e9a8ee3a87c2d1c9a792ca7e2 Mon Sep 17 00:00:00 2001
+From 7a4e0b44f4466f49af6dcb77777d0880e355f881 Mon Sep 17 00:00:00 2001
 From: ZCode <zcode@localhost>
-Date: Wed, 23 Dec 2026 15:31:39 -0500
+Date: Wed, 23 Dec 2026 15:38:59 -0500
 Subject: [PATCH] Android: on-device JSONL telemetry recorder surface
 
 ---
@@ -68,7 +68,7 @@ index 925dedf..763c307 100644
  }
 diff --git a/apps/openmw/mwinput/androidtelem.cpp b/apps/openmw/mwinput/androidtelem.cpp
 new file mode 100644
-index 0000000..9749cbe
+index 0000000..e3aad0b
 --- /dev/null
 +++ b/apps/openmw/mwinput/androidtelem.cpp
 @@ -0,0 +1,404 @@
@@ -251,7 +251,7 @@ index 0000000..9749cbe
 +                            * 57.2957795f
 +                        - pos.rot[2] * 57.2957795f;
 +                    CensusEntry e;
-+                    e.name = actor.getClass().getName(actor);
++                    e.name = std::string(actor.getClass().getName(actor));
 +                    e.dist = dist;
 +                    e.bearing = bearing;
 +                    out.push_back(std::move(e));
@@ -363,7 +363,7 @@ index 0000000..9749cbe
 +                if (playerInCell(player))
 +                {
 +                    cells = census(player, player.getRefData().getPosition(), 16);
-+                    const std::string n = player.getClass().getName(player);
++                    const std::string n = std::string(player.getClass().getName(player));
 +                    if (!n.empty())
 +                        playerName = n;
 +                }
@@ -386,10 +386,10 @@ index 0000000..9749cbe
 +                    << "{\"t\":" << static_cast<float>(epochMs() - sStartMs) / 1000.f << ",\"pos\":["
 +                    << pos.pos[0] << ',' << pos.pos[1] << ',' << pos.pos[2] << ']' << std::setprecision(2)
 +                    << ",\"yaw\":" << pos.rot[2] * 57.2957795f << ",\"pitch\":" << pos.rot[0] * 57.2957795f
-+                    << ",\"cell\":\"" << jsonEscape(player.getCell()->getCell()->getDescription()) << '"'
++                    << ",\"cell\":\"" << jsonEscape(std::string(player.getCell()->getCell()->getDescription())) << '"'
 +                    << ",\"gui\":" << (winMgr->isGuiMode() ? static_cast<int>(winMgr->getMode()) : -1)
 +                    << ",\"faced\":\""
-+                    << (focus.isEmpty() ? "" : jsonEscape(focus.getClass().getName(focus))) << '"';
++                    << (focus.isEmpty() ? "" : jsonEscape(std::string(focus.getClass().getName(focus)))) << '"';
 +
 +                const std::vector<CensusEntry> nearby = census(player, pos, 6);
 +                out << ",\"actors\":[";
@@ -434,7 +434,7 @@ index 0000000..9749cbe
 +                if (playerInCell(player))
 +                {
 +                    cells = census(player, player.getRefData().getPosition(), 16);
-+                    const std::string n = player.getClass().getName(player);
++                    const std::string n = std::string(player.getClass().getName(player));
 +                    if (!n.empty())
 +                        playerName = n;
 +                }
