@@ -90,7 +90,12 @@ android {
 
         nightly {
             dimension "version"
-            applicationId "is.xyz.omw_nightly"
+            // 0.52 uses a distinct applicationId (and therefore a distinct
+            // /sdcard storage slug, derived from segment [2]) so it can be
+            // installed alongside 0.51 during the transition. Saves are NOT
+            // backwards-compatible between 0.51 and 0.52, so keep them in
+            // separate directories.
+            applicationId "is.xyz.omw_nightly_052"
             versionNameSuffix "-nightly"
         }
     }
