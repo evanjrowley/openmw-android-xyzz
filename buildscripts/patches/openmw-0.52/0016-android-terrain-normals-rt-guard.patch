@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ZCode <zcode@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Android: guard terrain normals-buffer Enablei on getSupportsNormalsRT()
+
+components/terrain/material.cpp unconditionally set osg::Enablei(GL_BLEND, 1)
+(indexed blend enable for the MRT normals buffer), which emits
+Enablei::apply() warnings on GLES2 where glEnablei is unavailable. Guard it
+with SceneManager::getSupportsNormalsRT(), matching scenemanager.cpp and
+shadervisitor.cpp (the post-processor already forces normals RT off on
+Android).
+---
+diff --git a/components/terrain/material.cpp b/components/terrain/material.cpp
+index 4672cca..6ccf573 100644
+--- a/components/terrain/material.cpp
++++ b/components/terrain/material.cpp
+@@ -197,8 +197,11 @@ namespace Terrain
+             if (!blendmaps.empty())
+             {
+                 stateset->setMode(GL_BLEND, osg::StateAttribute::ON);
+-                // This pass needs normals-buffer blending.
+-                stateset->setAttribute(new osg::Enablei(GL_BLEND, 1));
++                if (sceneManager->getSupportsNormalsRT())
++                {
++                    // This pass needs normals-buffer blending.
++                    stateset->setAttribute(new osg::Enablei(GL_BLEND, 1));
++                }
+                 stateset->setRenderBinDetails(firstLayer ? 0 : 1, "RenderBin");
+                 if (!firstLayer)
+                 {
