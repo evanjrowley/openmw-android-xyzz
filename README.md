@@ -130,6 +130,19 @@ pristine source tree) and `sdl2/` (the SDL Android controller-mapping fix).
 `patches/openmw-0.51-android/` contains the vendored reference patch stack
 that the engine build applies first.
 
+## Known issues
+
+* **Transient `GL_INVALID_OPERATION` during terrain rendering (GLES2/gl4es).**
+  On the 0.52 renderer, the log shows `Warning: detected OpenGL error
+  'invalid operation' at after RenderBin::draw(..)` a few times while the
+  world first loads (terrain chunks). It is benign: the terrain renders
+  correctly and the warning stops once chunks are cached. The source is the
+  terrain's blendmap multi-pass depth test (`osg::Depth` `EQUAL`/`LEQUAL`
+  plus `glDepthRangef`), which gl4es does not perfectly map to GLES2. There
+  is no OpenMW-side fix — pinning it to the exact `gl*` call and fixing it
+  would require gl4es-internal instrumentation and a gl4es patch. Leaving it
+  as log noise is the intended path.
+
 ## Credits
 
 This port stands on several sources. The branches, patches and projects
