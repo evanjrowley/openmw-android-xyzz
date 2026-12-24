@@ -49,6 +49,10 @@ vertex_android = '''// OPENMW_ANDROID_051_GL4ES_CORE_INLINE
 
 #include "lib/material/struct.glsl"
 
+#ifndef OPENMW_SCREENRES_DECLARED
+#define OPENMW_SCREENRES_DECLARED
+uniform vec2 screenRes;
+#endif
 uniform mat4 projectionMatrix;
 uniform Material material;
 
@@ -289,6 +293,29 @@ for path in (bindings_legacy, fog):
     t = t.replace(old, SUN_GUARD, 1)
     path.write_text(t, encoding='utf-8', newline='\n')
     print(f'{path.relative_to(root)}: guarded sun uniform')
+
+
+# --- Guard screenRes/near, which the consuming shaders declare *after* the
+# vertex/fragment header include. The inlined clipToScreen() (vertex) uses
+# screenRes before objects.vert's own declaration, so the inline declares it
+# under a shared guard and every consuming declaration is wrapped in the same
+# guard to avoid a redefinition. ---
+for decl, macro in (('uniform vec2 screenRes;', 'OPENMW_SCREENRES_DECLARED'),
+                    ('uniform float near;', 'OPENMW_NEAR_DECLARED')):
+    for path in sorted((root / 'files' / 'shaders').rglob('*')):
+        if not path.is_file():
+            continue
+        t = path.read_text(encoding='utf-8').replace('\r\n', '\n')
+        if macro in t:
+            continue  # already guarded
+        old = decl + '\n'
+        if old not in t:
+            continue
+        guard = f'#ifndef {macro}\n#define {macro}\n{decl}\n#endif\n'
+        # replace only the first occurrence; a file may declare it once
+        t = t.replace(old, guard, 1)
+        path.write_text(t, encoding='utf-8', newline='\n')
+        print(f'{path.relative_to(root)}: guarded {decl.strip()}')
 
 
 for path in (vertex, fragment):
