@@ -9,6 +9,13 @@ ext {
         stream = new FileInputStream(versionFile)
         return stream.readLines()[0].trim() + "-" + project.android.defaultConfig.versionCode.toString()
     }
+    // "0.52.0" -> "0.52", for the launcher label so side-by-side installs
+    // of different OpenMW versions are distinguishable at a glance.
+    shortVersion = {
+        def v = new FileInputStream(versionFile).readLines()[0].trim()
+        def p = v.tokenize('.')
+        p.size() >= 2 ? "${p[0]}.${p[1]}" : v
+    }
 }
 
 android {
@@ -28,6 +35,7 @@ android {
         applicationId "is.xyz.omw"
         versionCode 51
         versionName calculateVersion()
+        manifestPlaceholders = [appName: "OMW ${shortVersion()}"]
 
         minSdk 21
         // targetSdk 34 moves shared storage to MANAGE_EXTERNAL_STORAGE
@@ -78,6 +86,7 @@ android {
             applicationIdSuffix ".debug"
             debuggable true
             signingConfig signingConfigs.debug
+            manifestPlaceholders = [appName: "OMW ${shortVersion()} (Debug)"]
         }
     }
 
@@ -97,6 +106,7 @@ android {
             // separate directories.
             applicationId "is.xyz.omw_nightly_052"
             versionNameSuffix "-nightly"
+            manifestPlaceholders = [appName: "OMW ${shortVersion()} Nightly"]
         }
     }
 
