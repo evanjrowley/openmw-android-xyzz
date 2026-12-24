@@ -58,16 +58,6 @@ fi
 
 echo "==> Applying Android runtime stack (Andiweli openmw051-final) to $OPENMW_SRC"
 ANDROID_STACK=$DIR/patches/openmw-0.51-android
-STACK_PATCH=$ANDROID_STACK/0001-ndk-r26-stringstream-compat.patch
-if git -C $OPENMW_SRC apply --check "$STACK_PATCH" 2>/dev/null; then
-	git -C $OPENMW_SRC apply "$STACK_PATCH"
-	echo "    applied $(basename $STACK_PATCH)"
-elif git -C $OPENMW_SRC apply -R --check "$STACK_PATCH" 2>/dev/null; then
-	echo "    already applied: $(basename $STACK_PATCH)"
-else
-	echo "ERROR: stack patch does not apply: $STACK_PATCH"
-	exit 1
-fi
 # The apply-*.py scripts are marker-guarded and idempotent.
 for script in apply-android-runtime-baseline apply-android-gl4es-core-inline \
 	apply-android-graphics-followup apply-android-graphics-followup2 \

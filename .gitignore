@@ -22,3 +22,6 @@ buildscripts/prefix/
 buildscripts/symbols/
 buildscripts/icu-host
 __pycache__/
+
+# Local upstream-contribution drafts (never commit/push these)
+pr-drafts/
