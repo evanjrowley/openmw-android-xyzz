@@ -21,14 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The Nix-store cache (nix-community/cache-nix-action) intermittently
+      # fails to merge its sqlite DB ("ValidPaths has 9 columns but 10 values
+      # were supplied") and re-corrupts on every save. Disabled; the
+      # DeterminateSystems nix-installer still pulls from its own binary cache.
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v23
-
-      - name: Cache Nix store
-        uses: nix-community/cache-nix-action@v7
-        with:
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock') }}
-          gc-max-store-size: 12G
 
       - name: Cache host ICU 70.1
         uses: actions/cache@v6
