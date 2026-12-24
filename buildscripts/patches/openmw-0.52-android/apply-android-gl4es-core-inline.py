@@ -10,10 +10,12 @@ vertex = root / 'files' / 'shaders' / 'lib' / 'core' / 'vertex.h.glsl'
 fragment = root / 'files' / 'shaders' / 'lib' / 'core' / 'fragment.h.glsl'
 util = root / 'files' / 'shaders' / 'lib' / 'light' / 'util.glsl'
 bindings_legacy = root / 'files' / 'shaders' / 'lib' / 'light' / 'bindings-legacy.glsl'
+bindings_clustered = root / 'files' / 'shaders' / 'lib' / 'light' / 'bindings.glsl'
+struct_light = root / 'files' / 'shaders' / 'lib' / 'light' / 'struct.glsl'
 fog = root / 'files' / 'shaders' / 'compatibility' / 'fog.glsl'
 MARKER = 'OPENMW_ANDROID_051_GL4ES_CORE_INLINE'
 
-for path in (vertex, fragment, util, bindings_legacy, fog):
+for path in (vertex, fragment, util, bindings_legacy, bindings_clustered, struct_light, fog):
     if not path.is_file():
         raise SystemExit(f'missing expected OpenMW 0.52 shader file: {path}')
 
@@ -279,20 +281,30 @@ else:
     raise SystemExit(f'{util}: getClusterTileIndex expression not found')
 
 
-# --- Guard the DirectionalLight sun uniform so the inlined lighting does not
-# re-declare the sun that compatibility/fog.glsl also declares. ---
-SUN_GUARD = '#ifndef OPENMW_SUN_DECLARED\n#define OPENMW_SUN_DECLARED\nuniform DirectionalLight sun;\n#endif\n'
-for path in (bindings_legacy, fog):
+# --- Declare the DirectionalLight sun uniform once, in struct.glsl (inside the
+# LIB_LIGHT_STRUCT include guard, which the Adreno GLES2 compiler handles
+# correctly), instead of separately in bindings-legacy.glsl AND
+# compatibility/fog.glsl. The inlined lighting and the fog would otherwise both
+# declare sun in the same shader object; #ifndef guards around just the sun
+# proved unreliable on gl4es, so consolidate it into the shared struct header.
+sun_decl = 'uniform DirectionalLight sun;\n'
+t = struct_light.read_text(encoding='utf-8').replace('\r\n', '\n')
+if sun_decl not in t:
+    marker = '};\n\n#endif\n'
+    if t.count(marker) != 1:
+        raise SystemExit(f'{struct_light}: expected exactly one `}};\\n\\n#endif`')
+    t = t.replace(marker, '};\n\n' + sun_decl + '\n#endif\n', 1)
+    struct_light.write_text(t, encoding='utf-8', newline='\n')
+    print(f'{struct_light.relative_to(root)}: declared sun uniform')
+else:
+    print(f'{struct_light.relative_to(root)}: sun uniform already declared')
+
+for path in (bindings_legacy, bindings_clustered, fog):
     t = path.read_text(encoding='utf-8').replace('\r\n', '\n')
-    if 'OPENMW_SUN_DECLARED' in t:
-        print(f'{path.relative_to(root)}: sun guard already present')
-        continue
-    old = 'uniform DirectionalLight sun;\n'
-    if t.count(old) != 1:
-        raise SystemExit(f'{path}: expected exactly one `uniform DirectionalLight sun;`')
-    t = t.replace(old, SUN_GUARD, 1)
-    path.write_text(t, encoding='utf-8', newline='\n')
-    print(f'{path.relative_to(root)}: guarded sun uniform')
+    if sun_decl in t:
+        t = t.replace(sun_decl, '', 1)
+        path.write_text(t, encoding='utf-8', newline='\n')
+        print(f'{path.relative_to(root)}: removed duplicate sun uniform')
 
 
 # --- Guard screenRes/near, which the consuming shaders declare *after* the
