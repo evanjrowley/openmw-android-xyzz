@@ -71,7 +71,7 @@ new file mode 100644
 index 0000000..e3aad0b
 --- /dev/null
 +++ b/apps/openmw/mwinput/androidtelem.cpp
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,406 @@
 +#include "androidtelem.hpp"
 +
 +#include <components/debug/debuglog.hpp>
@@ -146,6 +146,8 @@ index 0000000..e3aad0b
 +            {
 +                if (const char* v = std::getenv("OPENMW_TELEM_DIR"); v != nullptr && v[0] != '\0')
 +                    return std::filesystem::path(v);
++                if (const char* storage = std::getenv("OPENMW_USER_FILE_STORAGE"); storage != nullptr && storage[0] != '\0')
++                    return std::filesystem::path(storage) / "telemetry";
 +                return std::filesystem::path("/sdcard/omw_nightly/telemetry");
 +            }
 +
@@ -490,7 +492,7 @@ index 0000000..6123a75
 +    // OPENMW_ANDROID_051_TELEMETRY_RECORDER: on-device JSONL telemetry
 +    // recorder, toggled by the TELEM broadcast (nativeTelem) and auto-started
 +    // by OPENMW_TELEM=1 (set by the launcher "Telemetry recording" checkbox).
-+    // Sessions land under <OPENMW_TELEM_DIR|/sdcard/omw_nightly/telemetry>/
++    // Sessions land under <OPENMW_TELEM_DIR | OPENMW_USER_FILE_STORAGE/telemetry | /sdcard/omw_nightly/telemetry>/
 +    // <timestamp>/ as events-NNN.jsonl + manifest.json (4 MB chunks, 20 MB per
 +    // session, 200 MB total with oldest-first deletion). Hosted in
 +    // androidtelem.cpp so the debug-control patch (0012) stays focused.

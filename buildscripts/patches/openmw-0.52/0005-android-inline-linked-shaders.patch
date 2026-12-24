@@ -2,7 +2,7 @@ diff --git a/components/shader/shadermanager.cpp b/components/shader/shadermanag
 index d0dd7c4..316fbaf 100644
 --- a/components/shader/shadermanager.cpp
 +++ b/components/shader/shadermanager.cpp
-@@ -561,16 +561,73 @@ namespace Shader
+@@ -561,16 +561,75 @@ namespace Shader
                  return nullptr;
              }
  
@@ -59,6 +59,8 @@ index d0dd7c4..316fbaf 100644
 +            if (getenv("OPENMW_DUMP_SHADERS") != nullptr)
 +            {
 +                std::filesystem::path dumpDir = "/sdcard/omw_nightly/shaderdump";
++                if (const char* storage = std::getenv("OPENMW_USER_FILE_STORAGE"); storage != nullptr && storage[0] != '\0')
++                    dumpDir = std::filesystem::path(storage) / "shaderdump";
 +                std::filesystem::create_directories(dumpDir);
 +                std::string safeName = templateName;
 +                for (auto& c : safeName)

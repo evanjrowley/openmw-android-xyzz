@@ -90,7 +90,7 @@
         <CheckBoxPreference
             android:key="pref_telemetry"
             android:title="Telemetry recording"
-            android:summary="Record controller input + world state on-device to /sdcard/omw_nightly/telemetry (one folder per session, capped at 200 MB total; oldest sessions removed first)."
+            android:summary="Record controller input + world state on-device to the telemetry folder in the app's storage directory (one folder per session, capped at 200 MB total; oldest sessions removed first)."
             android:defaultValue="false" />
     </PreferenceCategory>
 
