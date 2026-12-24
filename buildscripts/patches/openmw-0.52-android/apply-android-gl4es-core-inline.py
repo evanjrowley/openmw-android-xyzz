@@ -8,17 +8,25 @@ if len(sys.argv) != 2:
 root = Path(sys.argv[1])
 vertex = root / 'files' / 'shaders' / 'lib' / 'core' / 'vertex.h.glsl'
 fragment = root / 'files' / 'shaders' / 'lib' / 'core' / 'fragment.h.glsl'
+util = root / 'files' / 'shaders' / 'lib' / 'light' / 'util.glsl'
+bindings_legacy = root / 'files' / 'shaders' / 'lib' / 'light' / 'bindings-legacy.glsl'
+fog = root / 'files' / 'shaders' / 'compatibility' / 'fog.glsl'
 MARKER = 'OPENMW_ANDROID_051_GL4ES_CORE_INLINE'
 
-for path in (vertex, fragment):
+for path in (vertex, fragment, util, bindings_legacy, fog):
     if not path.is_file():
-        raise SystemExit(f'missing expected OpenMW 0.52 core shader header: {path}')
+        raise SystemExit(f'missing expected OpenMW 0.52 shader file: {path}')
 
 # 0.52 added a clustered-lighting path (@lightingMethodClustered) and moved
 # lighting into @link'd helper objects. The GL4ES/GLES2 path is always the
 # legacy method, so inline the non-multiview core helpers AND the legacy
 # lighting implementations, and drop every @link directive (helper-only shader
 # objects have no main() and are rejected by the tested Adreno GLES compiler).
+#
+# IMPORTANT: the consuming shaders (objects.vert/frag, ...) already declare
+# screenRes/near and fog.glsl declares sun. The inline must NOT re-declare
+# those, or the repeated include of fragment.h.glsl (once directly, once via
+# fog.glsl under @skyBlending) trips GLES2's strict redefinition checks.
 
 vertex_pristine = '''@link "lib/core/vertex.glsl" if !@useOVR_multiview
 @link "lib/core/vertex_multiview.glsl" if @useOVR_multiview
@@ -41,18 +49,17 @@ vertex_android = '''// OPENMW_ANDROID_051_GL4ES_CORE_INLINE
 
 #include "lib/material/struct.glsl"
 
-uniform vec2 screenRes;
 uniform mat4 projectionMatrix;
 uniform Material material;
-
-vec4 modelToClip(vec4 pos)
-{
-    return projectionMatrix * modelToView(pos);
-}
 
 vec4 modelToView(vec4 pos)
 {
     return gl_ModelViewMatrix * pos;
+}
+
+vec4 modelToClip(vec4 pos)
+{
+    return projectionMatrix * modelToView(pos);
 }
 
 vec4 viewToClip(vec4 pos)
@@ -198,8 +205,6 @@ Material getMaterial()
 #include "lib/light/bindings-legacy.glsl"
 #include "lib/light/util.glsl"
 
-uniform float near;
-uniform vec2 screenRes;
 uniform vec3 gridSize;
 
 void doLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, float shininess, float shadowing, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight) {
@@ -252,6 +257,39 @@ def apply_exact(path: Path, pristine: str, android: str) -> None:
 
 apply_exact(vertex, vertex_pristine, vertex_android)
 apply_exact(fragment, fragment_pristine, fragment_android)
+
+
+# --- Fix a GLES2-incompatible expression in util.glsl. ---
+# getClusterTileIndex() computes `log(...) * int(gridSize.z)`; desktop GLSL
+# 1.20 tolerates the implicit float*int, GLES2 (via gl4es) rejects it. The
+# int() cast is spurious -- gridSize.z is already a float.
+util_text = util.read_text(encoding='utf-8').replace('\r\n', '\n')
+util_old = 'int zTile = int((log(abs(viewSpaceZ) / near) * int(gridSize.z)) / log(clusterFar / near));'
+util_new = 'int zTile = int((log(abs(viewSpaceZ) / near) * gridSize.z) / log(clusterFar / near));'
+if util_text.count(util_old) == 1:
+    util.write_text(util_text.replace(util_old, util_new, 1), encoding='utf-8', newline='\n')
+    print(f'{util.relative_to(root)}: fixed float*int in getClusterTileIndex')
+elif util_new in util_text:
+    print(f'{util.relative_to(root)}: getClusterTileIndex already fixed')
+else:
+    raise SystemExit(f'{util}: getClusterTileIndex expression not found')
+
+
+# --- Guard the DirectionalLight sun uniform so the inlined lighting does not
+# re-declare the sun that compatibility/fog.glsl also declares. ---
+SUN_GUARD = '#ifndef OPENMW_SUN_DECLARED\n#define OPENMW_SUN_DECLARED\nuniform DirectionalLight sun;\n#endif\n'
+for path in (bindings_legacy, fog):
+    t = path.read_text(encoding='utf-8').replace('\r\n', '\n')
+    if 'OPENMW_SUN_DECLARED' in t:
+        print(f'{path.relative_to(root)}: sun guard already present')
+        continue
+    old = 'uniform DirectionalLight sun;\n'
+    if t.count(old) != 1:
+        raise SystemExit(f'{path}: expected exactly one `uniform DirectionalLight sun;`')
+    t = t.replace(old, SUN_GUARD, 1)
+    path.write_text(t, encoding='utf-8', newline='\n')
+    print(f'{path.relative_to(root)}: guarded sun uniform')
+
 
 for path in (vertex, fragment):
     body = path.read_text(encoding='utf-8')
