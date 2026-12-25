@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ZCode <zcode@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Android: flush resource cache after cell unload in changeCellGrid
+
+Fast-traveling into a dense TR city (Old Ebonheart) unloads the origin's
+exterior cells and then loads the destination in the same changeCellGrid
+call. The origin's meshes/textures stay in Resource::ResourceSystem's cache
+until the cache-expiry delay fires, so both the origin and the destination
+are resident simultaneously. On the Retroid Pocket 6 (7 GB RAM + 4 GB zram)
+the combined spike pushes PSS past ~2.2 GB and Android's lmkd kills the app
+with "device is not responding".
+
+Force a synchronous cache update right after the unload loop so the
+just-unloaded cells' resources (those whose only remaining reference is the
+cache) are released before the destination load loop begins. This mirrors the
+existing testExteriorCells() path, which already calls
+mRendering.getResourceSystem()->updateCache(mRendering.getReferenceTime()).
+---
+diff --git a/apps/openmw/mwworld/scene.cpp b/apps/openmw/mwworld/scene.cpp
+index c65dce9..0956953 100644
+--- a/apps/openmw/mwworld/scene.cpp
++++ b/apps/openmw/mwworld/scene.cpp
+@@ -637,6 +637,12 @@ namespace MWWorld
+                 unloadCell(cell, navigatorUpdateGuard.get());
+         }
+ 
++        // Release the just-unloaded cells' meshes/textures immediately instead of
++        // waiting for the cache-expiry delay. Otherwise a fast-travel loads the
++        // destination on top of the still-cached origin, spiking memory past the
++        // device's limit on Android (lmkd "device is not responding" kill).
++        mRendering.getResourceSystem()->updateCache(mRendering.getReferenceTime());
++
+         const DetourNavigator::CellGridBounds cellGridBounds{
+             .mCenter = osg::Vec2i(playerCellX, playerCellY),
+             .mHalfSize = halfGridSize,
