@@ -10,30 +10,24 @@ free list instead of returning it to the kernel, so the resident heap creeps up
 until a later fast-travel tips the device into thrashing and lmkd kills the app.
 
 Call mallopt(M_PURGE, 0) after the unload + resource-cache flush to hand the
-freed memory back to the OS each fast-travel. bionic only declares mallopt at
-API 26+ (M_PURGE at 28+), while this build targets API 21, so the symbol is
-declared manually and M_PURGE is written as its literal -101. On glibc use
-malloc_trim(0) as the equivalent.
+freed memory back to the OS each fast-travel. mallopt/M_PURGE only exist at API
+26+/28+ while this build targets API 21, so resolve the symbol via dlsym at
+runtime instead of linking it. On glibc use malloc_trim(0) as the equivalent.
 ---
 diff --git a/apps/openmw/mwworld/scene.cpp b/apps/openmw/mwworld/scene.cpp
-index 10f0fa6..7f72874 100644
+index 10f0fa6..9af6661 100644
 --- a/apps/openmw/mwworld/scene.cpp
 +++ b/apps/openmw/mwworld/scene.cpp
-@@ -3,6 +3,13 @@
+@@ -3,6 +3,8 @@
  #include <atomic>
  #include <chrono>
  #include <limits>
++#include <dlfcn.h>
 +#include <malloc.h>
-+#if defined(__ANDROID__)
-+// mallopt() is only declared by bionic at API 26+ (and M_PURGE at API 28+), but
-+// this build targets API 21 (minSdk). Declare it manually for the purge call in
-+// changeCellGrid; it is present at runtime on the scudo allocator this fork runs on.
-+extern "C" int mallopt(int, int);
-+#endif
  
  #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
  
-@@ -655,6 +662,16 @@ namespace MWWorld
+@@ -655,6 +657,19 @@ namespace MWWorld
          // device's limit on Android (lmkd "device is not responding" kill).
          mRendering.getResourceSystem()->updateCache(mRendering.getReferenceTime());
  
@@ -42,7 +36,10 @@ index 10f0fa6..7f72874 100644
 +        // (Android's allocator) otherwise keeps it on its free list, so repeated
 +        // fast-travels accumulate "freed but not returned" heap until the device
 +        // OOMs (observed as a lmkd kill after a long session of fast-travels).
-+        mallopt(-101 /* M_PURGE */, 0);
++        // mallopt()/M_PURGE only exist at API 26+/28+ and this build targets API 21,
++        // so resolve the symbol at runtime instead of linking it directly.
++        if (void* malloptSym = dlsym(RTLD_DEFAULT, "mallopt"))
++            reinterpret_cast<int (*)(int, int)>(malloptSym)(-101 /* M_PURGE */, 0);
 +#elif defined(__GLIBC__)
 +        malloc_trim(0);
 +#endif
