@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ZCode <zcode@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Android: defer diagonal cell loading (two-phase grid load) (0022)
+
+Replaces the cross-shaped grid (0019), which skipped the four diagonal corner
+cells entirely and caused permanent holes in the world plus collision traps
+when the player walked into an unloaded corner. Instead, split the chunked
+grid load into two phases: load the core (player's cell + orthogonal
+neighbours) first, then the four diagonal corners after the core is in and the
+freed origin memory has been handed back.
+
+This keeps all nine cells (no permanent pop-in) while avoiding the full 3x3
+burst at once that pushed the device into thrashing.
+---
+diff --git a/apps/openmw/mwworld/scene.cpp b/apps/openmw/mwworld/scene.cpp
+index 9d046fb..212abcb 100644
+--- a/apps/openmw/mwworld/scene.cpp
++++ b/apps/openmw/mwworld/scene.cpp
+@@ -720,9 +720,18 @@ namespace MWWorld
+             state.mChangeEvent = changeEvent;
+             state.mLoadingListener = loadingListener;
+             state.mNavigatorGuard = std::move(navigatorUpdateGuard);
+-            state.mCellsToLoad.reserve(cellsPositionsToLoad.size());
++            state.mCoreCells.reserve(cellsPositionsToLoad.size());
+             for (const auto& [x, y] : cellsPositionsToLoad)
+-                state.mCellsToLoad.emplace_back(x, y, playerCellIndex.mWorldspace);
++            {
++                // Split the grid into the core (player's cell + orthogonal neighbours)
++                // and the diagonal corners so the corners can be loaded after the core.
++                const int dx = std::abs(x - playerCellX);
++                const int dy = std::abs(y - playerCellY);
++                if (dx == halfGridSize && dy == halfGridSize)
++                    state.mDiagonalCells.emplace_back(x, y, playerCellIndex.mWorldspace);
++                else
++                    state.mCoreCells.emplace_back(x, y, playerCellIndex.mWorldspace);
++            }
+ 
+             state.mScopedLoad = std::make_unique<Loading::ScopedLoad>(loadingListener);
+             loadingListener->setLabel("#{OMWEngine:LoadingExterior}");
+@@ -771,24 +780,34 @@ namespace MWWorld
+         // Load a bounded number of cells this frame to keep the transient memory peak down.
+         // The loading screen (state.mScopedLoad) stays up until the whole grid is loaded.
+         constexpr std::size_t maxCellsPerFrame = 2;
+-        std::size_t loaded = 0;
+-        while (state.mNextCell < state.mCellsToLoad.size() && loaded < maxCellsPerFrame)
+-        {
+-            const ESM::ExteriorCellLocation indexToLoad = state.mCellsToLoad[state.mNextCell++];
+-            if (!isCellInCollection(indexToLoad, mActiveCells))
++        const auto loadChunk = [&](std::vector<ESM::ExteriorCellLocation>& cells, std::size_t& next) {
++            std::size_t loaded = 0;
++            while (next < cells.size() && loaded < maxCellsPerFrame)
+             {
+-                CellStore& cell = mWorld.getWorldModel().getExterior(indexToLoad);
+-                loadCell(cell, state.mLoadingListener, state.mChangeEvent, state.mPosition, state.mNavigatorGuard.get());
++                const ESM::ExteriorCellLocation indexToLoad = cells[next++];
++                if (!isCellInCollection(indexToLoad, mActiveCells))
++                {
++                    CellStore& cell = mWorld.getWorldModel().getExterior(indexToLoad);
++                    loadCell(cell, state.mLoadingListener, state.mChangeEvent, state.mPosition, state.mNavigatorGuard.get());
++                }
++                ++loaded;
+             }
+-            ++loaded;
+-        }
++            // Flush the resource cache after each chunk so the just-unloaded origin's
++            // meshes and textures (and any per-cell transient data) are freed
++            // progressively across frames rather than all at once.
++            mRendering.getResourceSystem()->updateCache(mRendering.getReferenceTime());
++        };
+ 
+-        // Flush the resource cache after each chunk so the just-unloaded origin's meshes and
+-        // textures (and any per-cell transient data) are freed progressively across frames
+-        // rather than all at once when the loading screen finally comes down.
+-        mRendering.getResourceSystem()->updateCache(mRendering.getReferenceTime());
++        // Phase 1: load the core cells (the player's cell + orthogonal neighbours).
++        loadChunk(state.mCoreCells, state.mNextCore);
++        if (state.mNextCore < state.mCoreCells.size())
++            return false;
+ 
+-        if (state.mNextCell < state.mCellsToLoad.size())
++        // Phase 2: load the diagonal corners. They load after the core is in and the
++        // freed origin memory has been handed back, so the two memory spikes don't
++        // overlap (a full 3x3 burst at once is what pushed the device over the edge).
++        loadChunk(state.mDiagonalCells, state.mNextDiagonal);
++        if (state.mNextDiagonal < state.mDiagonalCells.size())
+             return false;
+ 
+         // Finalize: mirrors the tail of the synchronous changeCellGrid path.
+diff --git a/apps/openmw/mwworld/scene.hpp b/apps/openmw/mwworld/scene.hpp
+index 74c493e..a3e9f5e 100644
+--- a/apps/openmw/mwworld/scene.hpp
++++ b/apps/openmw/mwworld/scene.hpp
+@@ -101,8 +101,10 @@ namespace MWWorld
+             ESM::ExteriorCellLocation mPlayerCellIndex;
+             osg::Vec3f mPosition;
+             bool mChangeEvent;
+-            std::vector<ESM::ExteriorCellLocation> mCellsToLoad;
+-            std::size_t mNextCell = 0;
++            std::vector<ESM::ExteriorCellLocation> mCoreCells;
++            std::vector<ESM::ExteriorCellLocation> mDiagonalCells;
++            std::size_t mNextCore = 0;
++            std::size_t mNextDiagonal = 0;
+             Loading::Listener* mLoadingListener = nullptr;
+             DetourNavigator::ScopedUpdateGuard mNavigatorGuard;
+             std::unique_ptr<Loading::ScopedLoad> mScopedLoad;
