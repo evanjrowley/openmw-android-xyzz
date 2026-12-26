@@ -1,0 +1,214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ZCode <zcode@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Android: chunk exterior cell-grid loading across frames
+
+On fast-travel, Scene::changeCellGrid unloads the origin's exterior cells and
+then loads the entire destination grid (3x3 = 9 cells for the ESM3 worldspaces
+TR/Skyrim/Cyrodiil use) back-to-back in a single frame. On the Retroid Pocket 6
+(7 GB RAM + 4 GB zram) that burst, combined with the origin's meshes/textures
+still resident in the resource cache, pushes PSS to ~2.15 GB and swap to ~1.4 GB,
+and Android's lmkd kills the app with "device is not responding".
+
+Load the destination a few cells per frame (spread across frames, with the
+loading screen held up) so the transient peak stays near the destination's own
+steady-state footprint instead of the all-at-once burst. A walking grid shift
+adds only the leading edge of cells (2*halfGridSize+1), so it still loads
+synchronously and is unaffected; only the large teleport/fast-travel grid change
+takes the chunked path.
+
+The resource cache is also flushed after each chunk so the origin's lingering
+meshes/textures are freed progressively across frames rather than all at once.
+
+First cut: maxCellsPerFrame (2) and the sync/async threshold (syncCellLimit) are
+the tunable knobs. May still need to be combined with a cell-radius reduction or
+deferred NPC/AI loading if the destination's own steady-state footprint remains
+over the device limit.
+---
+diff --git a/apps/openmw/mwworld/scene.cpp b/apps/openmw/mwworld/scene.cpp
+index 0956953..7f1c632 100644
+--- a/apps/openmw/mwworld/scene.cpp
++++ b/apps/openmw/mwworld/scene.cpp
+@@ -352,15 +352,25 @@ namespace MWWorld
+ 
+     void Scene::update(float duration)
+     {
+-        if (mChangeCellGridRequest.has_value())
++        if (mPendingGridLoad.has_value())
++        {
++            // A chunked exterior-grid load is in progress; continue it and hold off on
++            // new cell-change requests and preloading until it completes.
++            if (continueCellGridLoad())
++                mPendingGridLoad.reset();
++        }
++        else if (mChangeCellGridRequest.has_value())
+         {
+             changeCellGrid(mChangeCellGridRequest->mPosition, mChangeCellGridRequest->mCellIndex,
+                 mChangeCellGridRequest->mChangeEvent);
+             mChangeCellGridRequest.reset();
+         }
+ 
+-        mPreloader->updateCache(mRendering.getReferenceTime());
+-        preloadCells(duration);
++        if (!mPendingGridLoad.has_value())
++        {
++            mPreloader->updateCache(mRendering.getReferenceTime());
++            preloadCells(duration);
++        }
+     }
+ 
+     void Scene::unloadCell(CellStore* cell, const DetourNavigator::UpdateGuard* navigatorUpdateGuard)
+@@ -678,13 +688,41 @@ namespace MWWorld
+             cellsPositionsToLoad.emplace_back(x, y);
+         });
+ 
++        sortCellsToLoad(playerCellX, playerCellY, cellsPositionsToLoad);
++
+         Loading::Listener* loadingListener = MWBase::Environment::get().getWindowManager()->getLoadingScreen();
++
++        // A normal walking grid shift adds only the leading edge of cells (2*halfGridSize+1),
++        // which loads fast enough synchronously. A fast-travel reloads the whole grid at once;
++        // loading it back-to-back in one frame spikes memory past the device limit (Android lmkd
++        // "device is not responding" kill), so spread it across frames instead.
++        const std::size_t syncCellLimit = 2 * halfGridSize + 1;
++        if (cellsPositionsToLoad.size() > syncCellLimit)
++        {
++            CellGridLoadState state;
++            state.mPlayerCellIndex = playerCellIndex;
++            state.mPosition = pos;
++            state.mChangeEvent = changeEvent;
++            state.mLoadingListener = loadingListener;
++            state.mNavigatorGuard = std::move(navigatorUpdateGuard);
++            state.mCellsToLoad.reserve(cellsPositionsToLoad.size());
++            for (const auto& [x, y] : cellsPositionsToLoad)
++                state.mCellsToLoad.emplace_back(x, y, playerCellIndex.mWorldspace);
++
++            state.mScopedLoad = std::make_unique<Loading::ScopedLoad>(loadingListener);
++            loadingListener->setLabel("#{OMWEngine:LoadingExterior}");
++            loadingListener->setProgressRange(refsToLoad);
++
++            mPendingGridLoad = std::move(state);
++            if (continueCellGridLoad())
++                mPendingGridLoad.reset();
++            return;
++        }
++
+         Loading::ScopedLoad load(loadingListener);
+         loadingListener->setLabel("#{OMWEngine:LoadingExterior}");
+         loadingListener->setProgressRange(refsToLoad);
+ 
+-        sortCellsToLoad(playerCellX, playerCellY, cellsPositionsToLoad);
+-
+         for (const auto& [x, y] : cellsPositionsToLoad)
+         {
+             ESM::ExteriorCellLocation indexToLoad = { x, y, playerCellIndex.mWorldspace };
+@@ -708,6 +746,52 @@ namespace MWWorld
+         mCellLoaded = true;
+     }
+ 
++    bool Scene::continueCellGridLoad()
++    {
++        if (!mPendingGridLoad.has_value())
++            return true;
++
++        CellGridLoadState& state = *mPendingGridLoad;
++
++        // Load a bounded number of cells this frame to keep the transient memory peak down.
++        // The loading screen (state.mScopedLoad) stays up until the whole grid is loaded.
++        constexpr std::size_t maxCellsPerFrame = 2;
++        std::size_t loaded = 0;
++        while (state.mNextCell < state.mCellsToLoad.size() && loaded < maxCellsPerFrame)
++        {
++            const ESM::ExteriorCellLocation indexToLoad = state.mCellsToLoad[state.mNextCell++];
++            if (!isCellInCollection(indexToLoad, mActiveCells))
++            {
++                CellStore& cell = mWorld.getWorldModel().getExterior(indexToLoad);
++                loadCell(cell, state.mLoadingListener, state.mChangeEvent, state.mPosition, state.mNavigatorGuard.get());
++            }
++            ++loaded;
++        }
++
++        // Flush the resource cache after each chunk so the just-unloaded origin's meshes and
++        // textures (and any per-cell transient data) are freed progressively across frames
++        // rather than all at once when the loading screen finally comes down.
++        mRendering.getResourceSystem()->updateCache(mRendering.getReferenceTime());
++
++        if (state.mNextCell < state.mCellsToLoad.size())
++            return false;
++
++        // Finalize: mirrors the tail of the synchronous changeCellGrid path.
++        mNavigator.update(state.mPosition, state.mNavigatorGuard.get());
++
++        state.mNavigatorGuard.reset();
++
++        CellStore& current = mWorld.getWorldModel().getExterior(state.mPlayerCellIndex);
++        MWBase::Environment::get().getWindowManager()->changeCell(&current);
++
++        if (state.mChangeEvent)
++            mCellChanged = true;
++
++        mCellLoaded = true;
++
++        return true;
++    }
++
+     void Scene::addPostponedPhysicsObjects()
+     {
+         for (const auto& cell : mActiveCells)
+diff --git a/apps/openmw/mwworld/scene.hpp b/apps/openmw/mwworld/scene.hpp
+index 6e25c32..74c493e 100644
+--- a/apps/openmw/mwworld/scene.hpp
++++ b/apps/openmw/mwworld/scene.hpp
+@@ -15,6 +15,9 @@
+ #include <components/esm/exteriorcelllocation.hpp>
+ #include <components/misc/constants.hpp>
+ 
++#include <components/detournavigator/updateguard.hpp>
++#include <components/loadinglistener/loadinglistener.hpp>
++
+ namespace osg
+ {
+     class Vec3f;
+@@ -88,6 +91,23 @@ namespace MWWorld
+             bool mChangeEvent;
+         };
+ 
++        // Pending state for a chunked exterior-cell-grid load. On fast-travel an entire
++        // grid of dense cells is loaded back-to-back in one frame, which spikes memory
++        // past the device limit (Android lmkd "device is not responding" kill). Instead,
++        // after the setup and first chunk, the remaining cells are loaded a few per frame
++        // by continueCellGridLoad().
++        struct CellGridLoadState
++        {
++            ESM::ExteriorCellLocation mPlayerCellIndex;
++            osg::Vec3f mPosition;
++            bool mChangeEvent;
++            std::vector<ESM::ExteriorCellLocation> mCellsToLoad;
++            std::size_t mNextCell = 0;
++            Loading::Listener* mLoadingListener = nullptr;
++            DetourNavigator::ScopedUpdateGuard mNavigatorGuard;
++            std::unique_ptr<Loading::ScopedLoad> mScopedLoad;
++        };
++
+         CellStore* mCurrentCell; // the cell the player is in
+         CellStoreCollection mActiveCells;
+         bool mCellChanged;
+@@ -116,6 +136,7 @@ namespace MWWorld
+         std::vector<std::shared_ptr<SceneUtil::WorkItem>> mWorkItems;
+ 
+         std::optional<ChangeCellGridRequest> mChangeCellGridRequest;
++        std::optional<CellGridLoadState> mPendingGridLoad;
+ 
+         void insertCell(CellStore& cell, Loading::Listener* loadingListener,
+             const DetourNavigator::UpdateGuard* navigatorUpdateGuard);
+@@ -125,6 +146,10 @@ namespace MWWorld
+         // Load and unload cells as necessary to create a cell grid with "X" and "Y" in the center
+         void changeCellGrid(const osg::Vec3f& pos, ESM::ExteriorCellLocation playerCellIndex, bool changeEvent = true);
+ 
++        // Load the next chunk of cells from a pending grid load. Returns true when the grid
++        // is fully loaded (and finalized), false while more cells remain.
++        bool continueCellGridLoad();
++
+         void requestChangeCellGrid(const osg::Vec3f& position, const osg::Vec2i& cell, bool changeEvent = true);
+ 
+         void preloadCells(float dt);
