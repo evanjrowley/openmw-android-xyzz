@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ZCode <zcode@localhost>
+Date: Sat, 26 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Android: flush the rendering unref queue before loading the destination (0023)
+
+When a cell is unloaded its scene-graph nodes are only pushed onto the
+rendering unref queue, not destroyed; they are unreferenced asynchronously at
+the end of the frame. The fast-travel path ran mallopt(M_PURGE) before that
+flush, so the origin's meshes were never handed back to the OS before the
+destination loaded on top of them (the transition peaked ~0.67 GB of swap above
+a cold load, which is what tipped the device into thrashing).
+
+Add UnrefQueue::flushAndWait and call it synchronously in changeCellGrid after
+the unload loop, before the resource-cache flush and purge, so the origin's
+meshes are actually freed first.
+---
+diff --git a/apps/openmw/mwrender/objects.hpp b/apps/openmw/mwrender/objects.hpp
+index f67c1b1..d58ea02 100644
+--- a/apps/openmw/mwrender/objects.hpp
++++ b/apps/openmw/mwrender/objects.hpp
+@@ -66,6 +66,8 @@ namespace MWRender
+ 
+         void removeCell(const MWWorld::CellStore* store);
+ 
++        SceneUtil::UnrefQueue& getUnrefQueue() const { return mUnrefQueue; }
++
+         /// Updates containing cell for object rendering data
+         void updatePtr(const MWWorld::Ptr& old, const MWWorld::Ptr& cur);
+ 
+diff --git a/apps/openmw/mwrender/renderingmanager.cpp b/apps/openmw/mwrender/renderingmanager.cpp
+index 882c2e4..e866c28 100644
+--- a/apps/openmw/mwrender/renderingmanager.cpp
++++ b/apps/openmw/mwrender/renderingmanager.cpp
+@@ -478,6 +478,11 @@ namespace MWRender
+         return mWorkQueue;
+     }
+ 
++    SceneUtil::UnrefQueue& RenderingManager::getUnrefQueue() const
++    {
++        return mObjects->getUnrefQueue();
++    }
++
+     Terrain::World* RenderingManager::getTerrain()
+     {
+         return mTerrain;
+diff --git a/apps/openmw/mwrender/renderingmanager.hpp b/apps/openmw/mwrender/renderingmanager.hpp
+index 2d6a4b3..3163d82 100644
+--- a/apps/openmw/mwrender/renderingmanager.hpp
++++ b/apps/openmw/mwrender/renderingmanager.hpp
+@@ -133,6 +133,7 @@ namespace MWRender
+         std::unique_ptr<LocalMap> createLocalMap();
+ 
+         const std::shared_ptr<SceneUtil::WorkQueue>& getWorkQueue() const;
++        SceneUtil::UnrefQueue& getUnrefQueue() const;
+         Terrain::World* getTerrain();
+ 
+         void preloadCommonAssets(const MWWorld::WeatherStore&);
+diff --git a/apps/openmw/mwworld/scene.cpp b/apps/openmw/mwworld/scene.cpp
+index 212abcb..b5d6f7b 100644
+--- a/apps/openmw/mwworld/scene.cpp
++++ b/apps/openmw/mwworld/scene.cpp
+@@ -25,6 +25,7 @@
+ #include <components/resource/resourcesystem.hpp>
+ #include <components/resource/scenemanager.hpp>
+ #include <components/sceneutil/positionattitudetransform.hpp>
++#include <components/sceneutil/unrefqueue.hpp>
+ #include <components/settings/values.hpp>
+ #include <components/terrain/terraingrid.hpp>
+ #include <components/vfs/pathutil.hpp>
+@@ -649,6 +650,13 @@ namespace MWWorld
+                 unloadCell(cell, navigatorUpdateGuard.get());
+         }
+ 
++        // The just-unloaded cells' scene-graph nodes are only *queued* for destruction
++        // in the rendering unref queue, not destroyed yet. Flush that queue (and wait)
++        // so the origin's meshes are actually freed before we hand memory back and load
++        // the destination on top — otherwise the origin lingers and the transition
++        // spikes past the device limit.
++        mRendering.getUnrefQueue().flushAndWait(*mRendering.getWorkQueue());
++
+         // Release the just-unloaded cells' meshes/textures immediately instead of
+         // waiting for the cache-expiry delay. Otherwise a fast-travel loads the
+         // destination on top of the still-cached origin, spiking memory past the
+diff --git a/components/sceneutil/unrefqueue.cpp b/components/sceneutil/unrefqueue.cpp
+index 85c8ed9..6c3ebd3 100644
+--- a/components/sceneutil/unrefqueue.cpp
++++ b/components/sceneutil/unrefqueue.cpp
+@@ -29,4 +29,16 @@ namespace SceneUtil
+             std::move_iterator(mObjects.begin()), std::move_iterator(mObjects.end()))));
+         mObjects.clear();
+     }
++
++    void UnrefQueue::flushAndWait(SceneUtil::WorkQueue& workQueue)
++    {
++        if (mObjects.empty())
++            return;
++
++        auto item = std::make_shared<ClearVector>(std::vector<std::shared_ptr<void>>(
++            std::move_iterator(mObjects.begin()), std::move_iterator(mObjects.end())));
++        workQueue.addWorkItem(item);
++        mObjects.clear();
++        item->waitTillDone();
++    }
+ }
+diff --git a/components/sceneutil/unrefqueue.hpp b/components/sceneutil/unrefqueue.hpp
+index 701531d..eb0275d 100644
+--- a/components/sceneutil/unrefqueue.hpp
++++ b/components/sceneutil/unrefqueue.hpp
+@@ -20,6 +20,11 @@ namespace SceneUtil
+         /// thus unreferencing them. Call from the main thread.
+         void flush(SceneUtil::WorkQueue& workQueue);
+ 
++        /// Like flush, but blocks until the queued objects have actually been unreferenced.
++        /// Use sparingly (e.g. after unloading a whole grid of cells) — the whole point of
++        /// the unref queue is to keep this destruction off the main thread.
++        void flushAndWait(SceneUtil::WorkQueue& workQueue);
++
+         std::size_t getSize() const { return mObjects.size(); }
+ 
+     private:
