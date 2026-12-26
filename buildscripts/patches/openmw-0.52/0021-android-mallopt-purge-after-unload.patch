@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ZCode <zcode@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Android: return freed memory to the OS after cell unload (0021)
+
+The cross-shaped grid (0019) fixes the single fast-travel spike, but a long
+session of fast-travels still accumulates memory: each transition frees the
+origin's scene graph, but Scudo (Android's allocator) keeps that memory on its
+free list instead of returning it to the kernel, so the resident heap creeps up
+until a later fast-travel (e.g. Teyn after 8 prior jumps) tips the device into
+thrashing and lmkd kills the app.
+
+Call mallopt(M_PURGE, 0) after the unload + resource-cache flush to hand the
+freed memory back to the OS each fast-travel. On glibc use malloc_trim(0) as the
+equivalent.
+---
+diff --git a/apps/openmw/mwworld/scene.cpp b/apps/openmw/mwworld/scene.cpp
+index 10f0fa6..baa46f1 100644
+--- a/apps/openmw/mwworld/scene.cpp
++++ b/apps/openmw/mwworld/scene.cpp
+@@ -3,6 +3,7 @@
+ #include <atomic>
+ #include <chrono>
+ #include <limits>
++#include <malloc.h>
+ 
+ #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
+ 
+@@ -655,6 +656,16 @@ namespace MWWorld
+         // device's limit on Android (lmkd "device is not responding" kill).
+         mRendering.getResourceSystem()->updateCache(mRendering.getReferenceTime());
+ 
++#if defined(__ANDROID__)
++        // Hand the freed memory of the just-unloaded cells back to the OS. Scudo
++        // (Android's allocator) otherwise keeps it on its free list, so repeated
++        // fast-travels accumulate "freed but not returned" heap until the device
++        // OOMs (observed as a lmkd kill after a long session of fast-travels).
++        mallopt(M_PURGE, 0);
++#elif defined(__GLIBC__)
++        malloc_trim(0);
++#endif
++
+         const DetourNavigator::CellGridBounds cellGridBounds{
+             .mCenter = osg::Vec2i(playerCellX, playerCellY),
+             .mHalfSize = halfGridSize,
