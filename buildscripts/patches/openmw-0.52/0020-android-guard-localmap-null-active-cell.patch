@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ZCode <zcode@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Android: guard LocalMapBase against a null active cell (0020)
+
+With chunked exterior-grid loading (0018) the WindowManager::changeCell
+finalize is deferred until the whole grid has loaded, so the minimap's
+mActiveCell can be null while the load is still in progress. Both
+LocalMapBase::updateRequiredMaps and updateDoorMarkers dereference
+mActiveCell unconditionally, which crashes with a SIGSEGV when a save is
+loaded into a chunked grid (observed as a null dereference in
+updateRequiredMaps). Bail out early until the active cell is set.
+---
+diff --git a/apps/openmw/mwgui/mapwindow.cpp b/apps/openmw/mwgui/mapwindow.cpp
+index b27579b..74c63f3 100644
+--- a/apps/openmw/mwgui/mapwindow.cpp
++++ b/apps/openmw/mwgui/mapwindow.cpp
+@@ -609,6 +609,11 @@ namespace MWGui
+ 
+     void LocalMapBase::updateRequiredMaps()
+     {
++        // The active cell can be null while a chunked exterior-grid load is still in
++        // progress (see changeCellGrid); skip until it is set to avoid a null dereference.
++        if (!mActiveCell)
++            return;
++
+         bool needRedraw = false;
+         for (MapEntry& entry : mMaps)
+         {
+@@ -653,6 +658,9 @@ namespace MWGui
+ 
+     void LocalMapBase::updateDoorMarkers()
+     {
++        if (!mActiveCell)
++            return;
++
+         std::vector<MWBase::World::DoorMarker> doors;
+         MWBase::World* world = MWBase::Environment::get().getWorld();
+         MWWorld::WorldModel* worldModel = MWBase::Environment::get().getWorldModel();
