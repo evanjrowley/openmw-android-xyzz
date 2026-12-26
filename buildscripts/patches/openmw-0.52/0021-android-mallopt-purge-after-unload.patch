@@ -7,26 +7,33 @@ The cross-shaped grid (0019) fixes the single fast-travel spike, but a long
 session of fast-travels still accumulates memory: each transition frees the
 origin's scene graph, but Scudo (Android's allocator) keeps that memory on its
 free list instead of returning it to the kernel, so the resident heap creeps up
-until a later fast-travel (e.g. Teyn after 8 prior jumps) tips the device into
-thrashing and lmkd kills the app.
+until a later fast-travel tips the device into thrashing and lmkd kills the app.
 
 Call mallopt(M_PURGE, 0) after the unload + resource-cache flush to hand the
-freed memory back to the OS each fast-travel. On glibc use malloc_trim(0) as the
-equivalent.
+freed memory back to the OS each fast-travel. bionic only declares mallopt at
+API 26+ (M_PURGE at 28+), while this build targets API 21, so the symbol is
+declared manually and M_PURGE is written as its literal -101. On glibc use
+malloc_trim(0) as the equivalent.
 ---
 diff --git a/apps/openmw/mwworld/scene.cpp b/apps/openmw/mwworld/scene.cpp
-index 10f0fa6..baa46f1 100644
+index 10f0fa6..7f72874 100644
 --- a/apps/openmw/mwworld/scene.cpp
 +++ b/apps/openmw/mwworld/scene.cpp
-@@ -3,6 +3,7 @@
+@@ -3,6 +3,13 @@
  #include <atomic>
  #include <chrono>
  #include <limits>
 +#include <malloc.h>
++#if defined(__ANDROID__)
++// mallopt() is only declared by bionic at API 26+ (and M_PURGE at API 28+), but
++// this build targets API 21 (minSdk). Declare it manually for the purge call in
++// changeCellGrid; it is present at runtime on the scudo allocator this fork runs on.
++extern "C" int mallopt(int, int);
++#endif
  
  #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
  
-@@ -655,6 +656,16 @@ namespace MWWorld
+@@ -655,6 +662,16 @@ namespace MWWorld
          // device's limit on Android (lmkd "device is not responding" kill).
          mRendering.getResourceSystem()->updateCache(mRendering.getReferenceTime());
  
@@ -35,7 +42,7 @@ index 10f0fa6..baa46f1 100644
 +        // (Android's allocator) otherwise keeps it on its free list, so repeated
 +        // fast-travels accumulate "freed but not returned" heap until the device
 +        // OOMs (observed as a lmkd kill after a long session of fast-travels).
-+        mallopt(M_PURGE, 0);
++        mallopt(-101 /* M_PURGE */, 0);
 +#elif defined(__GLIBC__)
 +        malloc_trim(0);
 +#endif
