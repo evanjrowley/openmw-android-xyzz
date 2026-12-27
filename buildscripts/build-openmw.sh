@@ -17,7 +17,7 @@ cd $DIR
 
 ARCH="arm64"
 BUILD_TYPE="Release"
-OPENMW_REF="openmw-52-rc4"
+OPENMW_REF="openmw-0.52.0"
 
 while [[ $# -gt 0 ]]; do
 	case $1 in
