@@ -491,6 +491,11 @@ class MainActivity : AppCompatActivity() {
 
                 ensureVfsMwDataPath()
 
+                // The engine's controller-optimized menus are opt-in and
+                // default to false; expose the launcher toggle (default on).
+                setUserSetting("GUI", "controller menus",
+                    if (prefs!!.getBoolean("pref_controller_menus", true)) "true" else "false")
+
                 // Cap the render loop: the frame limiter defaults to 0
                 // (unlimited), which spins the GPU/CPU flat out on a
                 // fixed-refresh panel and heats the device for no gain.

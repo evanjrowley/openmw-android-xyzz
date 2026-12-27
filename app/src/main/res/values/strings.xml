@@ -49,6 +49,8 @@
     <string name="pref_uiScaling">UI scaling factor</string>
     <string name="uiScaling_auto">Auto (%1$.2f)</string>
     <string name="pref_screen_keeper">Keep screen always on</string>
+    <string name="pref_controller_menus">Controller menus</string>
+    <string name="pref_controller_menus_summary">Use the controller-optimized interface for inventory, map, spell, and other menus.</string>
     <string name="pref_touchpadSensitivity">Virtual touchpad sensitivity</string>
     <string name="action_reset_config">Reset configuration files</string>
     <string name="action_reset_screen_controls">Reset on-screen controls</string>
