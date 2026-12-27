@@ -1,0 +1,74 @@
+[
+  {
+    "query": "I added a boolean setting to cells.hpp and settings-default.cfg in my OpenMW Android fork, rebuilt, installed the APK, and now the app dies at startup with a 'Fatal error' dialog. What did I forget?",
+    "should_trigger": true
+  },
+  {
+    "query": "I need to fix a small bug in the OpenMW Android port (openmw-android-xyzz) and get it running on my device to test. What's the full patch \u2192 CI \u2192 install \u2192 test workflow?",
+    "should_trigger": true
+  },
+  {
+    "query": "My patch calls mallopt(M_PURGE, 0) but the cross-build fails with 'use of undeclared identifier mallopt'. Why, and how do I fix it on Android?",
+    "should_trigger": true
+  },
+  {
+    "query": "How do I add a patch to buildscripts/patches/openmw-0.52 and make sure it applies cleanly in CI?",
+    "should_trigger": true
+  },
+  {
+    "query": "I changed a setting in the OpenMW Android fork but the installed app still uses the old value. How do I get it to pick up the change?",
+    "should_trigger": true
+  },
+  {
+    "query": "How do I watch the OpenMW Android CI build and download the APK artifact to test?",
+    "should_trigger": true
+  },
+  {
+    "query": "I need to write a patch against openmw-52-rc4 and verify the whole patch series still applies. What's the workflow?",
+    "should_trigger": true
+  },
+  {
+    "query": "My OpenMW Android patch needs to call a bionic function that's only available on newer API levels. How do I handle that?",
+    "should_trigger": true
+  },
+  {
+    "query": "How do I apply a .patch file to any git repo?",
+    "should_trigger": false
+  },
+  {
+    "query": "My OpenMW Android build fails with a generic C++ template error.",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I set up GitHub Actions for a general Android app?",
+    "should_trigger": false
+  },
+  {
+    "query": "I want to change a setting in OpenMW desktop's settings-default.cfg.",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I add a new command-line flag to OpenMW?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I compile OpenMW from source on Linux?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I debug a cmake configure failure in a random C++ project?",
+    "should_trigger": false
+  },
+  {
+    "query": "I need to bump the versionCode in an Android app's build.gradle.",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I use git bisect to find a bad commit?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I cross-compile a generic C++ library for Android?",
+    "should_trigger": false
+  }
+]

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: diagnose-fast-travel-lmkd-kill
+expected_outcome: |
+  Recognizes this as an lmkd out-of-memory kill (not a native crash) and proposes measuring it with live adb monitoring of PSS/RSS/swap (dumpsys meminfo) rather than guessing at a fix.

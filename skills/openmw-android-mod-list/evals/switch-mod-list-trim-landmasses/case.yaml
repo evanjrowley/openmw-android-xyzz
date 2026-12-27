@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: switch-mod-list-trim-landmasses
+expected_outcome: |
+  Points to the external openmw.cfg as the source of truth, and describes removing the data=/content= entries (landmasses plus their dependencies) with a backup taken first.

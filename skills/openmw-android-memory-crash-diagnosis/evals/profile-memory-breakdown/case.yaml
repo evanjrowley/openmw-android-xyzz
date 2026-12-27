@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: profile-memory-breakdown
+expected_outcome: |
+  Explains the native-heap vs graphics (EGL/GL mtrack) split from the dumpsys meminfo category table, and how to cross-check object composition with an ESM reference count, instead of reporting only total PSS.

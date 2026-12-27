@@ -1,0 +1,70 @@
+[
+  {
+    "query": "I want to switch my OpenMW Android install from 'I Heart Vanilla: Director's Cut' to the plain 'I Heart Vanilla' list \u2014 drop Tamriel Rebuilt, Project Cyrodiil, and Skyrim: Home of the Nords. How do I actually do that on the device?",
+    "should_trigger": true
+  },
+  {
+    "query": "Where does the OpenMW Android mod list actually live, and why do my old saves warn about missing content after I trimmed it?",
+    "should_trigger": true
+  },
+  {
+    "query": "I'm about to mess with my OpenMW mod config on the Retroid and want to be able to undo it. What do I back up?",
+    "should_trigger": true
+  },
+  {
+    "query": "How do I remove a single mod (like Tamriel Rebuilt) from my OpenMW Android install?",
+    "should_trigger": true
+  },
+  {
+    "query": "What's the difference between the data= and content= lines in the OpenMW Android openmw.cfg?",
+    "should_trigger": true
+  },
+  {
+    "query": "My OpenMW mod list is too heavy for my handheld \u2014 how do I trim it down to just the vanilla mods?",
+    "should_trigger": true
+  },
+  {
+    "query": "How do I see which mods (plugins + data dirs) are currently enabled in my OpenMW Android install?",
+    "should_trigger": true
+  },
+  {
+    "query": "How do I download and install a new texture mod for Morrowind on PC?",
+    "should_trigger": false
+  },
+  {
+    "query": "I want to change OpenMW's graphics settings \u2014 where do view distance and water live?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I convert Morrowind.ini into OpenMW format?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I install the base Morrowind game files on my Android device?",
+    "should_trigger": false
+  },
+  {
+    "query": "What's the correct load order for my OpenMW plugins?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I make a new Morrowind mod from scratch?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I fix a mod conflict that crashes OpenMW at a specific location?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I edit the OpenMW settings.cfg to change the renderer?",
+    "should_trigger": false
+  },
+  {
+    "query": "What's the difference between an .esm and an .esp file in Morrowind?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I install OpenMW itself on my phone?",
+    "should_trigger": false
+  }
+]

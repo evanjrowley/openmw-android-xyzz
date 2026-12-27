@@ -1,0 +1,74 @@
+[
+  {
+    "query": "My OpenMW on the Retroid Pocket 6 keeps closing when I fast-travel into dense Tamriel Rebuilt cities like Old Ebonheart. logcat says 'lowmemorykiller: Kill ... reason: device is not responding'. Is this OOM, and how do I actually measure it instead of guessing?",
+    "should_trigger": true
+  },
+  {
+    "query": "I want to profile OpenMW's memory on my Android device \u2014 not just the total, but where it's going (meshes vs textures vs NPCs). What's the right way to break it down before I pick a fix?",
+    "should_trigger": true
+  },
+  {
+    "query": "OpenMW runs fine for the first few fast-travels but dies after a long session on my handheld, and it's not a native segfault. What's likely happening and how do I confirm it?",
+    "should_trigger": true
+  },
+  {
+    "query": "The OpenMW app just closes with no error dialog on my Android handheld \u2014 I think it's running out of memory. How do I check what lmkd did?",
+    "should_trigger": true
+  },
+  {
+    "query": "I need to watch OpenMW's PSS/RSS/swap live on Android while I reproduce a crash. Is there a monitor script or approach for that?",
+    "should_trigger": true
+  },
+  {
+    "query": "Before I change anything, how do I measure whether my OpenMW fast-travel crash is the destination being too big or the origin not being freed?",
+    "should_trigger": true
+  },
+  {
+    "query": "My game gets killed with 'device is not responding' in logcat. What does that actually mean and how do I investigate?",
+    "should_trigger": true
+  },
+  {
+    "query": "I want to know if my OpenMW memory issue is meshes, textures, or NPCs. How do I break down the memory by category?",
+    "should_trigger": true
+  },
+  {
+    "query": "OpenMW crashes with a SIGSEGV and a native stack trace \u2014 help me debug the null pointer.",
+    "should_trigger": false
+  },
+  {
+    "query": "I want to downscale OpenMW's textures to reduce VRAM usage on my desktop.",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I profile memory usage in a plain Android app (not OpenMW)?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I monitor Android battery/CPU usage via adb?",
+    "should_trigger": false
+  },
+  {
+    "query": "OpenMW's framerate tanks in busy areas \u2014 how do I profile the GPU bottleneck?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I use valgrind to find memory leaks in a C++ Linux program?",
+    "should_trigger": false
+  },
+  {
+    "query": "OpenMW is slow to load saves \u2014 how do I profile the save-loading code path?",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I debug a native crash in OpenMW with gdb?",
+    "should_trigger": false
+  },
+  {
+    "query": "What's a good texture resolution for Morrowind mods on a phone?",
+    "should_trigger": false
+  },
+  {
+    "query": "I need to reduce my Android app's APK size, not its runtime memory.",
+    "should_trigger": false
+  }
+]

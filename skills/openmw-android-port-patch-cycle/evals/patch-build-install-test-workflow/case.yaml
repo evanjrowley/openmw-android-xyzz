@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: patch-build-install-test-workflow
+expected_outcome: |
+  Gives the end-to-end loop: patch format in buildscripts/patches/openmw-0.52, git apply idempotency, gh run watch/download, adb install -r, and monitoring on the device.
