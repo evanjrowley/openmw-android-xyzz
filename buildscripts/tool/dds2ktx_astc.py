@@ -36,15 +36,32 @@ Usage
     # aggressive compression (smaller RAM, lower quality) + only large files
     dds2ktx_astc.py --block 8x8 --quality fast --min-kb 64 /path/to/OpenMWMods
 
-Typical on-device flow (mods live on the handheld):
-    adb pull /sdcard/OpenMWMods ./OpenMWMods
-    dds2ktx_astc.py ./OpenMWMods
-    adb push ./OpenMWMods/. /sdcard/OpenMWMods/
+Typical on-device flow (mods live on the handheld; use tarballs so you don't
+push 20k+ files one round-trip each):
+
+    # 1. Pull just the .dds files as a tarball
+    adb shell 'cd /sdcard/OpenMWMods && find . -name "*.dds" > /sdcard/dds_list.txt && tar -cf /sdcard/dds.tar -T /sdcard/dds_list.txt'
+    adb pull /sdcard/dds.tar ./dds.tar
+    mkdir mods && tar -xf dds.tar -C mods
+
+    # 2. Convert (parallel; add --block 8x8 for more aggressive compression)
+    dds2ktx_astc.py mods
+
+    # 3. Push only the .ktx files back. IMPORTANT: set COPYFILE_DISABLE=1 when
+    # tarring on macOS, otherwise macOS tar injects AppleDouble "._foo.ktx"
+    # metadata files -- they double the file count on the device and pollute
+    # the VFS with junk.
+    cd mods && find . -name '*.ktx' > /tmp/ktx_list.txt
+    COPYFILE_DISABLE=1 tar -cf /tmp/ktx.tar -T /tmp/ktx_list.txt
+    adb push /tmp/ktx.tar /sdcard/ktx.tar
+    adb shell 'cd /sdcard/OpenMWMods && tar -xf /sdcard/ktx.tar && rm /sdcard/ktx.tar'
 """
 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import os
 import shutil
 import subprocess
 import sys
@@ -76,6 +93,19 @@ def encode_astc_ktx(png: Path, ktx: Path, block: str, quality: str) -> None:
     run(["astcenc", "-cl", str(png), str(ktx), block, f"-{quality}"])
 
 
+def convert_one(dds: Path, block: str, quality: str) -> tuple[Path, bool]:
+    """Decode one DDS and encode it to a sibling .ktx. Returns (path, ok)."""
+    ktx = dds.with_suffix(".ktx")
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            png = Path(td) / "decoded.png"
+            decode_dds(dds, png)
+            encode_astc_ktx(png, ktx, block, quality)
+        return dds, True
+    except subprocess.CalledProcessError:
+        return dds, False
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Convert DDS textures to KTX (ASTC).")
     p.add_argument("dirs", nargs="+", type=Path, help="directories to walk for .dds files")
@@ -84,11 +114,13 @@ def main() -> int:
     p.add_argument("--quality", default="medium", choices=sorted(ASTC_QUALITIES), help="astcenc quality preset")
     p.add_argument("--min-kb", type=int, default=0, help="only convert .dds files larger than this many KiB")
     p.add_argument("--force", action="store_true", help="reconvert even if a .ktx already exists")
+    p.add_argument("--jobs", type=int, default=os.cpu_count(), help="parallel conversion workers (default: CPU count)")
     args = p.parse_args()
 
-    magick = require("magick", "brew install imagemagick")
-    astcenc = require("astcenc", "build from https://github.com/ARM-software/astc-encoder")
-    del magick, astcenc  # presence checked; subprocess calls use the names directly
+    # The dry-run only lists/sizes files, so it works without the encoder tools.
+    if not args.dry_run:
+        require("magick", "brew install imagemagick")
+        require("astcenc", "build from https://github.com/ARM-software/astc-encoder")
 
     dds_files: list[Path] = []
     for d in args.dirs:
@@ -97,9 +129,13 @@ def main() -> int:
         dds_files.extend(sorted(d.rglob("*.dds")))
 
     total = skipped = converted = failed = 0
+    total_bytes = 0
+    to_convert: list[Path] = []
     for dds in dds_files:
         total += 1
-        size_kb = dds.stat().st_size // 1024
+        size = dds.stat().st_size
+        total_bytes += size
+        size_kb = size // 1024
         if size_kb < args.min_kb:
             skipped += 1
             continue
@@ -111,19 +147,24 @@ def main() -> int:
             print(f"[dry-run] {dds}")
             converted += 1
             continue
+        to_convert.append(dds)
 
-        try:
-            with tempfile.TemporaryDirectory() as td:
-                png = Path(td) / "decoded.png"
-                decode_dds(dds, png)
-                encode_astc_ktx(png, ktx, args.block, args.quality)
-            print(f"[ok] {dds}")
-            converted += 1
-        except subprocess.CalledProcessError as e:
-            print(f"[fail] {dds}: {e}", file=sys.stderr)
-            failed += 1
+    if to_convert:
+        jobs = args.jobs or 1
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
+            futures = [ex.submit(convert_one, d, args.block, args.quality) for d in to_convert]
+            for i, fut in enumerate(concurrent.futures.as_completed(futures), 1):
+                dds, ok = fut.result()
+                if ok:
+                    converted += 1
+                else:
+                    failed += 1
+                    print(f"[fail] {dds}", file=sys.stderr, flush=True)
+                if i % 500 == 0:
+                    print(f"progress: {i}/{len(to_convert)}", flush=True)
 
-    print(f"\ndone: {total} dds, {converted} converted, {skipped} skipped, {failed} failed")
+    print(f"\ndone: {total} dds ({total_bytes / 1_048_576:.1f} MiB total), "
+          f"{converted} converted, {skipped} skipped, {failed} failed")
     return 1 if failed else 0
 
 
