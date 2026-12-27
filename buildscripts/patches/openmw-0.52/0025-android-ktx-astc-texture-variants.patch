@@ -13,9 +13,8 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
 index e7dd12c..88ed0d2 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -322,6 +322,7 @@ set(USED_OSG_PLUGINS
+@@ -325,5 +325,6 @@ set(USED_OSG_PLUGINS
      osgdb_bmp
-     osgdb_dae
      osgdb_dds
 +    osgdb_ktx
      osgdb_freetype
