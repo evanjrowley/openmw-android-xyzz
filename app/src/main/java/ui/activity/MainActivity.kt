@@ -288,8 +288,11 @@ class MainActivity : AppCompatActivity() {
      */
     private fun setUserSetting(section: String, key: String, value: String) {
         val settingsFile = File(Constants.USER_CONFIG, "settings.cfg")
+        val parent = settingsFile.parentFile
+        if (parent != null && !parent.exists())
+            parent.mkdirs()
         if (!settingsFile.isFile)
-            return
+            settingsFile.writeText("")
 
         val header = "[$section]"
         val lines = settingsFile.readText().lines().toMutableList()
@@ -448,6 +451,19 @@ class MainActivity : AppCompatActivity() {
         // hide the controls so that ScreenResolutionHelper can get the right resolution
         hideAndroidControls(this)
 
+        // Pick the render resolution before launching: custom launcher override if
+        // set, otherwise the device's native panel size in landscape. The engine
+        // defaults to 800x600, which gets stretched to fill the screen.
+        obtainFixedScreenResolution()
+        val dm = DisplayMetrics()
+        windowManager.defaultDisplay.getRealMetrics(dm)
+        var renderWidth = maxOf(dm.widthPixels, dm.heightPixels)
+        var renderHeight = minOf(dm.widthPixels, dm.heightPixels)
+        if (resolutionX > 0 && resolutionY > 0) {
+            renderWidth = resolutionX
+            renderHeight = resolutionY
+        }
+
         val th = Thread {
             try {
                 // Only reinstall static files if they are of a mismatched version
@@ -479,6 +495,11 @@ class MainActivity : AppCompatActivity() {
                 // (unlimited), which spins the GPU/CPU flat out on a
                 // fixed-refresh panel and heats the device for no gain.
                 setUserSetting("Video", "framerate limit", "60")
+
+                // Match the engine's logical render size to the native screen
+                // (or the launcher's custom resolution) so it is not stretched.
+                setUserSetting("Video", "resolution x", renderWidth.toString())
+                setUserSetting("Video", "resolution y", renderHeight.toString())
 
                 configureDefaultsBin(mapOf(
                         "scaling factor" to "%.2f".format(Locale.ROOT, scaling),
